@@ -1,0 +1,159 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_PREFS, statusFor } from '../core/prefs';
+import type { LastSent, Message, Result, TabState } from '../shared/messages';
+import { mountPopup, type PopupApi } from './app';
+
+const NOW = new Date('2026-12-01T18:00:00').getTime();
+const tabState: TabState = {
+  pageType: 'coding',
+  watching: true,
+  reason: null,
+  score: 2,
+  threshold: 4,
+  kinds: 1,
+  minKinds: 2,
+  evidence: ['2 failed runs in the last 5 min'],
+};
+const lastSent: LastSent = {
+  at: NOW,
+  host: 'leetcode.com',
+  pageType: 'coding',
+  mode: 'first',
+  body: JSON.stringify({
+    pageType: 'coding',
+    contextText: 'Title: Two Sum\n<img src=x onerror=alert(1)>',
+    mode: 'first',
+  }),
+};
+
+function fake(overrides: Partial<PopupApi> = {}) {
+  let prefs = { ...DEFAULT_PREFS };
+  let sent: LastSent | null = lastSent;
+  const calls: Message[] = [];
+  const api: PopupApi = {
+    send: vi.fn(async (m: Message): Promise<Result> => {
+      calls.push(m);
+      switch (m.type) {
+        case 'setEnabled':
+          prefs = { ...prefs, enabled: m.enabled };
+          break;
+        case 'getLastSent':
+          return { ok: true, lastSent: sent };
+        case 'clearData':
+          sent = null;
+          return { ok: true, lastSent: null };
+      }
+      return { ok: true, status: statusFor(prefs, 'leetcode.com', NOW) };
+    }),
+    activeTab: async () => ({ id: 1, url: 'https://leetcode.com/problems/two-sum/' }),
+    tabState: async () => tabState,
+    hasOrigin: async () => false,
+    requestOrigin: async () => true,
+    reloadTab: async () => {},
+    now: () => NOW,
+    version: '0.1.0',
+    ...overrides,
+  };
+  return { api, calls };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+let root: HTMLElement;
+beforeEach(() => {
+  document.body.replaceChildren();
+  root = document.createElement('div');
+  document.body.append(root);
+});
+const q = <T extends Element = HTMLElement>(sel: string) =>
+  root.querySelector<T & HTMLElement>(sel);
+
+describe('popup: main toggle', () => {
+  it('shows a labelled switch and status', async () => {
+    const { api } = fake();
+    await mountPopup(root, api).init();
+    const sw = q<HTMLInputElement>('#main-toggle')!;
+    expect(sw.getAttribute('role')).toBe('switch');
+    expect(sw.getAttribute('aria-label')).toBe('Clippy on or off');
+    expect(sw.checked).toBe(true);
+    expect(q('[data-testid="global-status"]')?.textContent).toBe('On');
+    expect(q('[data-testid="tab-status"]')?.textContent).toBe('Watching this tab');
+  });
+
+  it('turning it off sends setEnabled and shows Paused, keeping focus on the switch', async () => {
+    const { api, calls } = fake();
+    await mountPopup(root, api).init();
+    const sw = q<HTMLInputElement>('#main-toggle')!;
+    sw.focus();
+    sw.click();
+    await flush();
+    expect(calls).toContainEqual({ type: 'setEnabled', enabled: false });
+    expect(q('[data-testid="global-status"]')?.textContent).toBe('Paused everywhere');
+    expect(q('[data-testid="tab-status"]')?.textContent).toBe('Paused');
+    expect(document.activeElement?.id).toBe('main-toggle');
+  });
+
+  it('shows an error banner when the background is unreachable', async () => {
+    const { api } = fake({ send: async () => ({ ok: false, error: 'background unreachable' }) });
+    await mountPopup(root, api).init();
+    expect(q('[role="alert"]')?.textContent).toMatch(/isn't responding/);
+  });
+
+  it('offers a reload when a supported page has no content script yet', async () => {
+    const reloadTab = vi.fn(async () => {});
+    const { api } = fake({ tabState: async () => null, reloadTab });
+    await mountPopup(root, api).init();
+    expect(q('[data-testid="tab-status"]')?.textContent).toBe('Reload to start');
+    vi.spyOn(window, 'close').mockImplementation(() => {});
+    q<HTMLButtonElement>('[data-focus="reload"]')!.click();
+    expect(reloadTab).toHaveBeenCalledWith(1);
+  });
+
+  it('tabs are keyboard navigable with arrow keys', async () => {
+    const { api } = fake();
+    await mountPopup(root, api).init();
+    q('#tab-home')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
+    );
+    await flush();
+    expect(q('#tab-sent')?.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement?.id).toBe('tab-sent');
+  });
+});
+
+describe('popup: what was sent', () => {
+  it('shows the exact text as plain text, never as HTML', async () => {
+    const { api } = fake();
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-sent')!.click();
+    await flush();
+    const pre = q('[data-testid="sent-text"]')!;
+    expect(pre.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(root.querySelector('img')).toBeNull();
+    expect(root.textContent).toContain('leetcode.com');
+  });
+
+  it('clear data empties it', async () => {
+    const { api, calls } = fake();
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-sent')!.click();
+    await flush();
+    q<HTMLButtonElement>('[data-focus="clear"]')!.click();
+    await flush();
+    expect(calls).toContainEqual({ type: 'clearData' });
+    expect(q('[data-testid="sent-empty"]')).not.toBeNull();
+  });
+
+  it('has an empty state', async () => {
+    const { api } = fake({
+      send: async (m) =>
+        m.type === 'getLastSent'
+          ? { ok: true, lastSent: null }
+          : { ok: true, status: statusFor(DEFAULT_PREFS, undefined, NOW) },
+    });
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-sent')!.click();
+    await flush();
+    expect(q('[data-testid="sent-empty"]')?.textContent).toMatch(/Nothing has been sent/);
+  });
+});

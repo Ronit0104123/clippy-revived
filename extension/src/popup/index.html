@@ -3,16 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Clippy, Revived</title>
-    <link rel="stylesheet" href="./popup.css" />
+    <title>Clippy</title>
   </head>
   <body>
-    <h1>Clippy, Revived</h1>
-    <label class="toggle">
-      <input id="enabled" type="checkbox" disabled />
-      <span>Watch for when I'm stuck</span>
-    </label>
-    <p id="status" role="status">Loading…</p>
-    <script type="module" src="./popup.ts"></script>
+    <div id="app" aria-live="polite"></div>
+    <script type="module" src="./main.ts"></script>
   </body>
 </html>
