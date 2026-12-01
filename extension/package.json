@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit -p . && vite build",
     "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "replay": "tsx scripts/replay.ts",
+    "pages": "python3 -m http.server 5180 -d test-pages"
   },
   "dependencies": {
     "zod": "^4.6.7"
@@ -15,6 +17,9 @@
   "devDependencies": {
     "@crxjs/vite-plugin": "^3.0.0",
     "@types/chrome": "^0.3.9",
+    "@types/jsdom": "^30.0.0",
+    "jsdom": "^29.1.1",
+    "tsx": "^4.23.15",
     "typescript": "~5.9",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

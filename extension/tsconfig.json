@@ -4,5 +4,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["chrome", "vite/client"]
   },
-  "include": ["src", "tests", "vite.config.ts", "manifest.config.ts"]
+  "include": ["src", "tests", "scripts", "vite.config.ts", "manifest.config.ts"]
 }

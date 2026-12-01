@@ -1,0 +1,18 @@
+{
+  "pageType": "coding",
+  "note": "Synthetic stuck session on a coding problem (real recording replaces this in Task 7). t = seconds.",
+  "events": [
+    { "t": 0, "signal": { "kind": "edit", "count": 40 } },
+    { "t": 60, "signal": { "kind": "failedRun" } },
+    { "t": 90, "signal": { "kind": "revert" } },
+    { "t": 120, "signal": { "kind": "edit", "count": 12 } },
+    { "t": 150, "signal": { "kind": "failedRun" } },
+    { "t": 180, "signal": { "kind": "idle", "ms": 30000 } },
+    { "t": 240, "signal": { "kind": "idle", "ms": 90000 } },
+    { "t": 270, "signal": { "kind": "revert" } },
+    { "t": 300, "signal": { "kind": "idle", "ms": 0 } },
+    { "t": 330, "signal": { "kind": "failedRun" } },
+    { "t": 600, "signal": { "kind": "edit", "count": 5 } },
+    { "t": 700, "signal": { "kind": "idle", "ms": 0 } }
+  ]
+}

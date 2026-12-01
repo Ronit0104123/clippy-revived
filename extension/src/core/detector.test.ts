@@ -1,0 +1,231 @@
+import { describe, expect, it } from 'vitest';
+import { createDetector } from './detector';
+
+const S = 1000;
+const MIN = 60 * S;
+
+describe('detector: coding', () => {
+  it('starts at zero and not struggling', () => {
+    const d = createDetector('coding');
+    expect(d.score(0)).toMatchObject({ pageType: 'coding', score: 0, evidence: [] });
+    expect(d.isStruggling(0)).toBe(false);
+  });
+
+  it('3 failed runs + a revert triggers (two kinds of evidence)', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'failedRun' }, 0);
+    d.push({ kind: 'failedRun' }, 1 * MIN);
+    d.push({ kind: 'failedRun' }, 2 * MIN);
+    expect(d.isStruggling(2 * MIN)).toBe(false); // one kind only, not strong enough
+    d.push({ kind: 'revert' }, 2 * MIN);
+    expect(d.isStruggling(2 * MIN)).toBe(true);
+    expect(d.score(2 * MIN).evidence).toContain('3 failed runs in the last 5 min');
+  });
+
+  it('one very strong kind alone triggers (4 failed runs)', () => {
+    const d = createDetector('coding');
+    for (let i = 0; i < 4; i++) d.push({ kind: 'failedRun' }, i * MIN);
+    expect(d.isStruggling(3 * MIN)).toBe(true);
+  });
+
+  it('a passing run clears the slate', () => {
+    const d = createDetector('coding');
+    for (let i = 0; i < 4; i++) d.push({ kind: 'failedRun' }, i * S);
+    d.push({ kind: 'progress' }, 5 * S);
+    expect(d.score(5 * S).score).toBe(0);
+  });
+
+  it('idle beyond 10 min counts as away, not stuck', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'failedRun' }, 0);
+    d.push({ kind: 'failedRun' }, S);
+    d.push({ kind: 'idle', ms: 4 * MIN }, 4 * MIN);
+    expect(d.isStruggling(4 * MIN)).toBe(true);
+    d.push({ kind: 'idle', ms: 11 * MIN }, 4 * MIN + S);
+    expect(d.isStruggling(4 * MIN + S)).toBe(false);
+  });
+
+  it('normal typing alone never triggers', () => {
+    const d = createDetector('coding');
+    for (let t = 0; t < 10 * MIN; t += 5 * S) d.push({ kind: 'edit', count: 20 }, t);
+    expect(d.isStruggling(10 * MIN)).toBe(false);
+  });
+
+  it('long idle alone does not trigger (could be away from keyboard)', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'idle', ms: 20 * MIN }, 20 * MIN);
+    expect(d.isStruggling(20 * MIN)).toBe(false);
+  });
+
+  it('long idle + failed runs triggers', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'failedRun' }, 0);
+    d.push({ kind: 'failedRun' }, 30 * S);
+    d.push({ kind: 'idle', ms: 3 * MIN }, 3.5 * MIN);
+    expect(d.isStruggling(3.5 * MIN)).toBe(true);
+  });
+
+  it('idle is a level: activity (idle 0) clears it', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'idle', ms: 3 * MIN }, 3 * MIN);
+    const before = d.score(3 * MIN).score;
+    d.push({ kind: 'idle', ms: 0 }, 3 * MIN + S);
+    expect(d.score(3 * MIN + S).score).toBeLessThan(before);
+  });
+
+  it('repeated idle reports do not stack', () => {
+    const d = createDetector('coding');
+    for (let i = 1; i <= 10; i++) d.push({ kind: 'idle', ms: i * MIN }, i * MIN);
+    d.push({ kind: 'failedRun' }, 10 * MIN);
+    // idle capped (3) + 1 failed run (1.5) = 4.5 → struggling, but only once-counted
+    expect(d.score(10 * MIN).score).toBeCloseTo(4.5);
+  });
+
+  it('events decay out of the window', () => {
+    const d = createDetector('coding');
+    for (let i = 0; i < 4; i++) d.push({ kind: 'failedRun' }, i * S);
+    expect(d.isStruggling(4 * S)).toBe(true);
+    expect(d.isStruggling(6 * MIN)).toBe(false);
+    expect(d.score(6 * MIN).score).toBe(0);
+  });
+
+  it('reverts count toward struggle', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'failedRun' }, 0);
+    d.push({ kind: 'failedRun' }, S);
+    for (let i = 0; i < 3; i++) d.push({ kind: 'revert' }, 2 * S + i * S);
+    expect(d.isStruggling(10 * S)).toBe(true);
+  });
+
+  it('reset clears everything', () => {
+    const d = createDetector('coding');
+    for (let i = 0; i < 5; i++) d.push({ kind: 'failedRun' }, i * S);
+    d.reset();
+    expect(d.score(5 * S).score).toBe(0);
+  });
+});
+
+describe('detector: article', () => {
+  it('returning to the same section >3 times within 5 min triggers', () => {
+    const d = createDetector('article');
+    for (let i = 0; i < 3; i++) d.push({ kind: 'sectionReturn', index: 2 }, i * MIN);
+    expect(d.isStruggling(3 * MIN)).toBe(false);
+    d.push({ kind: 'sectionReturn', index: 2 }, 4.5 * MIN);
+    expect(d.isStruggling(4.5 * MIN)).toBe(true);
+    expect(d.score(4.5 * MIN).evidence).toContain('returned to section 2 4× in 5 min');
+  });
+
+  it('returns spread over 30 min do not trigger', () => {
+    const d = createDetector('article');
+    for (let i = 0; i < 6; i++) d.push({ kind: 'sectionReturn', index: 2 }, i * 6 * MIN);
+    expect(d.isStruggling(30 * MIN)).toBe(false);
+  });
+
+  it('returns to different sections do not stack (normal skimming)', () => {
+    const d = createDetector('article');
+    for (let i = 0; i < 8; i++) d.push({ kind: 'sectionReturn', index: i }, i * 10 * S);
+    expect(d.isStruggling(80 * S)).toBe(false);
+  });
+
+  it('long dwell on one region + a return triggers', () => {
+    const d = createDetector('article');
+    d.push({ kind: 'sectionReturn', index: 1 }, 0);
+    d.push({ kind: 'dwell', ms: 4 * MIN, regionIndex: 1 }, 4 * MIN);
+    expect(d.isStruggling(4 * MIN)).toBe(true);
+  });
+});
+
+describe('detector: video', () => {
+  it('rewinding into the same ~30s segment >3 times triggers', () => {
+    const d = createDetector('video');
+    const starts = [120, 125, 118, 130];
+    starts.forEach((s, i) =>
+      d.push({ kind: 'rewind', segmentStart: s, segmentEnd: s + 20 }, i * 20 * S),
+    );
+    expect(d.isStruggling(80 * S)).toBe(true);
+    expect(d.score(80 * S).evidence[0]).toMatch(/rewound to ~2:0\d 4×/);
+  });
+
+  it('rewinds to far-apart segments do not trigger', () => {
+    const d = createDetector('video');
+    [10, 200, 400, 600, 800].forEach((s, i) =>
+      d.push({ kind: 'rewind', segmentStart: s, segmentEnd: s + 10 }, i * 10 * S),
+    );
+    expect(d.isStruggling(60 * S)).toBe(false);
+  });
+});
+
+describe('detector: generic', () => {
+  it('long idle + scroll jitter triggers', () => {
+    const d = createDetector('generic');
+    d.push({ kind: 'idle', ms: 3 * MIN }, 3 * MIN);
+    d.push({ kind: 'sectionReturn', index: 0 }, 3 * MIN);
+    d.push({ kind: 'sectionReturn', index: 0 }, 3 * MIN + 10 * S);
+    expect(d.isStruggling(3 * MIN + 10 * S)).toBe(true);
+  });
+});
+
+describe('detector: robustness', () => {
+  it('ignores garbage numbers', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'idle', ms: NaN }, 0);
+    d.push({ kind: 'idle', ms: -5 }, 0);
+    d.push({ kind: 'edit', count: Infinity }, 0);
+    d.push({ kind: 'failedRun' }, NaN);
+    expect(d.score(0).score).toBe(0);
+  });
+
+  it('keeps memory bounded on long sessions', () => {
+    const d = createDetector('coding');
+    for (let t = 0; t < 2 * 60 * MIN; t += S) d.push({ kind: 'revert' }, t);
+    expect(d.size()).toBeLessThanOrEqual(400);
+  });
+
+  it('evidence fits the message schema (≤20 items)', () => {
+    const d = createDetector('article');
+    for (let i = 0; i < 50; i++) d.push({ kind: 'sectionReturn', index: i % 25 }, i * S);
+    expect(d.score(50 * S).evidence.length).toBeLessThanOrEqual(20);
+  });
+});
+
+describe('detector: prompting', () => {
+  const stuck = () => {
+    const d = createDetector('coding');
+    for (let i = 0; i < 4; i++) d.push({ kind: 'failedRun' }, i * S);
+    return d;
+  };
+
+  it('waits for the score to hold ~10s before prompting', () => {
+    const d = stuck();
+    expect(d.shouldPrompt(4 * S)).toBe(false);
+    expect(d.shouldPrompt(9 * S)).toBe(false);
+    expect(d.shouldPrompt(14 * S)).toBe(true);
+  });
+
+  it('a brief spike does not prompt', () => {
+    const d = createDetector('coding');
+    for (let i = 0; i < 4; i++) d.push({ kind: 'failedRun' }, i * S);
+    expect(d.shouldPrompt(4 * S)).toBe(false);
+    d.push({ kind: 'progress' }, 6 * S);
+    expect(d.shouldPrompt(6 * S)).toBe(false);
+    expect(d.shouldPrompt(20 * S)).toBe(false);
+  });
+
+  it('cooldown: at most one prompt per 10 min', () => {
+    const d = stuck();
+    d.shouldPrompt(4 * S);
+    expect(d.shouldPrompt(14 * S)).toBe(true);
+    d.markPrompted(14 * S);
+    for (let i = 0; i < 4; i++) d.push({ kind: 'failedRun' }, 60 * S + i * S);
+    d.shouldPrompt(64 * S);
+    expect(d.shouldPrompt(80 * S)).toBe(false);
+    expect(d.evaluate(80 * S).cooldownLeftMs).toBeGreaterThan(0);
+  });
+
+  it('per-user scale raises the bar', () => {
+    const d = stuck();
+    expect(d.isStruggling(4 * S)).toBe(true);
+    d.setScale(1.6); // threshold 6.4; 4 runs = 6 points
+    expect(d.isStruggling(4 * S)).toBe(false);
+  });
+});
