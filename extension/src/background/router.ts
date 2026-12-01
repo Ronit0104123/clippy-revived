@@ -1,7 +1,25 @@
-import { ALLOWED_SENDERS, MessageSchema, type Result } from '../shared/messages';
+import {
+  applyFeedback,
+  blockedReason,
+  DEFAULT_PREFS,
+  type Prefs,
+  setSuppressed,
+  SNOOZE_MS,
+  statusFor,
+} from '../core/prefs';
+import {
+  ALLOWED_SENDERS,
+  type HintError,
+  type HintResponse,
+  type LastSent,
+  MessageSchema,
+  type Result,
+} from '../shared/messages';
 
-// Pure message router: no chrome.* here. Sender facts and storage are injected so
-// the trust-boundary logic is unit-testable.
+// Pure message router: no chrome.* here. Sender facts, storage and network are
+// injected so the trust-boundary logic is unit-testable.
+
+export const HINT_COOLDOWN_MS = 4_000;
 
 export type SenderInfo = {
   /** true only when sender.id === chrome.runtime.id */
@@ -9,11 +27,31 @@ export type SenderInfo = {
   /** 'content' when the message came from a tab, 'popup' for extension pages */
   context: 'popup' | 'content';
   incognito: boolean;
+  /** hostname of the sending tab (content only), from Chrome, not from the message */
+  tabHost?: string;
 };
 
+export type HintOutcome = { ok: true; hint: HintResponse } | { ok: false; error: HintError };
+
 export type RouterDeps = {
-  getEnabled: () => Promise<boolean>;
-  setEnabled: (enabled: boolean) => Promise<void>;
+  getPrefs: () => Promise<Prefs>;
+  savePrefs: (prefs: Prefs) => Promise<void>;
+  now: () => number;
+  session: {
+    getLastSent: () => Promise<LastSent | null>;
+    setLastSent: (v: LastSent | null) => Promise<void>;
+    getLastHintAt: () => Promise<number>;
+    setLastHintAt: (t: number) => Promise<void>;
+  };
+  proxy: {
+    /** POSTs exactly `body` to the proxy */
+    send: (body: string) => Promise<HintOutcome>;
+    check: () => Promise<{ url: string; reachable: boolean; configured: boolean }>;
+  };
+  sites: {
+    enable: (origin: string) => Promise<boolean>;
+    disable: (origin: string) => Promise<void>;
+  };
 };
 
 const fail = (error: string): Result => ({ ok: false, error });
@@ -32,16 +70,67 @@ export async function handleMessage(
 
   if (!ALLOWED_SENDERS[msg.type].includes(sender.context)) return fail('sender not allowed');
 
+  const now = deps.now();
+  const prefs = await deps.getPrefs();
+  // Content scripts can't claim another host: Chrome tells us which tab sent it.
+  const host = sender.context === 'content' ? sender.tabHost : 'host' in msg ? msg.host : undefined;
+  const save = async (next: Prefs): Promise<Result> => {
+    await deps.savePrefs(next);
+    return { ok: true, status: statusFor(next, host, now) };
+  };
+
   switch (msg.type) {
     case 'getStatus':
-      return { ok: true, status: { enabled: await deps.getEnabled() } };
+      return { ok: true, status: statusFor(prefs, host, now) };
     case 'setEnabled':
-      await deps.setEnabled(msg.enabled);
-      return { ok: true, status: { enabled: msg.enabled } };
-    case 'struggleDetected':
-    case 'hintRequest':
+      return save({ ...prefs, enabled: msg.enabled });
+    case 'setDebug':
+      return save({ ...prefs, debug: msg.enabled });
+    case 'setSnooze':
+      return save({ ...prefs, snoozedUntil: msg.on ? now + SNOOZE_MS : null });
+    case 'setSuppressed':
+      return save(setSuppressed(prefs, msg.host, msg.suppressed));
+    case 'setSensitivity':
+      return save({ ...prefs, sensitivity: msg.level });
+    case 'resetLearning':
+      return save({ ...prefs, scale: { ...DEFAULT_PREFS.scale } });
     case 'feedback':
-      // Wired up in Tasks 4–6. Still validated + sender-checked above.
-      return fail('not implemented');
+      if (!host) return fail('no host');
+      return save(applyFeedback(prefs, msg.action, host, msg.pageType, now));
+    case 'struggleDetected':
+      return { ok: true };
+
+    case 'getLastSent':
+      return { ok: true, lastSent: await deps.session.getLastSent() };
+    case 'clearData':
+      await deps.session.setLastSent(null);
+      return { ok: true, lastSent: null };
+    case 'checkProxy':
+      return { ok: true, proxy: await deps.proxy.check() };
+    case 'enableSite':
+      return (await deps.sites.enable(msg.origin)) ? { ok: true } : fail('permission not granted');
+    case 'disableSite':
+      await deps.sites.disable(msg.origin);
+      return { ok: true };
+
+    case 'hintRequest': {
+      const p = msg.payload;
+      if (!host || p.host !== host) return fail('host mismatch');
+      if (blockedReason(statusFor(prefs, host, now), now)) return fail('not allowed');
+      if (now - (await deps.session.getLastHintAt()) < HINT_COOLDOWN_MS) return fail('cooldown');
+      await deps.session.setLastHintAt(now);
+
+      // Host is deliberately not forwarded: the proxy only needs the text.
+      const body = JSON.stringify({
+        pageType: p.pageType,
+        contextText: p.contextText,
+        mode: p.mode,
+        ...(p.reply ? { reply: p.reply } : {}),
+        ...(p.previous ? { previous: p.previous } : {}),
+      });
+      await deps.session.setLastSent({ at: now, host, pageType: p.pageType, mode: p.mode, body });
+      const out = await deps.proxy.send(body);
+      return out.ok ? { ok: true, hint: out.hint } : fail(out.error);
+    }
   }
 }

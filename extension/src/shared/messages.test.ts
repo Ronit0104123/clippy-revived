@@ -11,6 +11,7 @@ const validHint = {
   host: 'leetcode.com',
   pageType: 'coding',
   contextText: 'Two Sum',
+  mode: 'first',
 };
 
 describe('MessageSchema', () => {
@@ -22,7 +23,8 @@ describe('MessageSchema', () => {
       score: { pageType: 'video', score: 3.5, evidence: ['rewound x4'] },
     },
     { type: 'hintRequest', payload: validHint },
-    { type: 'feedback', action: 'snooze' },
+    { type: 'feedback', action: 'snooze', pageType: 'coding' },
+    { type: 'setSuppressed', host: 'a.com', suppressed: true },
   ])('accepts $type', (msg) => {
     expect(MessageSchema.safeParse(msg).success).toBe(true);
   });
@@ -34,7 +36,7 @@ describe('MessageSchema', () => {
     ['missing field', { type: 'setEnabled' }],
     ['wrong field type', { type: 'setEnabled', enabled: 'yes' }],
     ['extra key', { type: 'getStatus', extra: 1 }],
-    ['bad feedback action', { type: 'feedback', action: 'deleteAll' }],
+    ['bad feedback action', { type: 'feedback', action: 'deleteAll', pageType: 'coding' }],
     [
       'negative score',
       { type: 'struggleDetected', score: { pageType: 'coding', score: -1, evidence: [] } },

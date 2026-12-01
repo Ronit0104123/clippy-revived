@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock problem · Two Sum</title>
+    <style>
+      body {
+        font: 15px/1.5 system-ui;
+        margin: 0;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        height: 100vh;
+      }
+      .desc {
+        padding: 24px;
+        border-right: 1px solid #ddd;
+        overflow: auto;
+      }
+      .ide {
+        display: flex;
+        flex-direction: column;
+        padding: 16px;
+        gap: 10px;
+      }
+      textarea {
+        flex: 1;
+        font:
+          14px/1.5 ui-monospace,
+          Menlo,
+          monospace;
+        padding: 12px;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+      }
+      button {
+        padding: 8px 16px;
+        font: inherit;
+        border-radius: 6px;
+        border: 1px solid #888;
+        cursor: pointer;
+      }
+      #results div {
+        padding: 6px 10px;
+        border-radius: 6px;
+        margin-top: 4px;
+      }
+      .bad {
+        background: #fde2e1;
+        color: #a40e26;
+      }
+      .good {
+        background: #dafbe1;
+        color: #116329;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="desc">
+      <h2>1. Two Sum</h2>
+      <p>
+        Given an array of integers <code>nums</code> and an integer <code>target</code>, return the
+        indices of the two numbers that add up to <code>target</code>.
+      </p>
+      <p><b>Mock rule:</b> "Run" fails unless the code contains <code>seen.get(</code>.</p>
+    </div>
+    <div class="ide">
+      <div data-clippy-editor style="flex: 1; display: flex">
+        <textarea id="code" spellcheck="false">
+function twoSum(nums, target) {
+  for (let i = 0; i < nums.length; i++) {
+    // ???
+  }
+}</textarea>
+      </div>
+      <div><button id="run">Run</button></div>
+      <div id="results"></div>
+    </div>
+    <script>
+      document.getElementById('run').addEventListener('click', () => {
+        const ok = document.getElementById('code').value.includes('seen.get(');
+        const d = document.createElement('div');
+        d.className = ok ? 'good' : 'bad';
+        d.textContent = ok ? 'Accepted' : 'Wrong Answer';
+        document.getElementById('results').prepend(d);
+      });
+    </script>
+  </body>
+</html>

@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 export const MAX_CONTEXT_CHARS = 4000;
 const shortText = z.string().min(1).max(500);
+const host = z.string().min(1).max(253);
 
 export const PageTypeSchema = z.enum(['coding', 'article', 'video', 'generic']);
 export type PageType = z.infer<typeof PageTypeSchema>;
@@ -16,40 +17,117 @@ export const StruggleScoreSchema = z.strictObject({
 });
 export type StruggleScore = z.infer<typeof StruggleScoreSchema>;
 
-export const HintRequestSchema = z.strictObject({
-  consent: z.literal(true),
-  host: z.string().min(1).max(253),
-  pageType: PageTypeSchema,
-  contextText: z.string().min(1).max(MAX_CONTEXT_CHARS),
-});
-export type HintRequest = z.infer<typeof HintRequestSchema>;
-
 export const HintResponseSchema = z.strictObject({
   questions: z.array(shortText).min(1).max(2),
   steps: z.array(shortText).min(3).max(5),
 });
 export type HintResponse = z.infer<typeof HintResponseSchema>;
 
-export const FeedbackActionSchema = z.enum(['biggerHint', 'no', 'snooze', 'neverThisSite']);
+export const HintModeSchema = z.enum(['first', 'bigger', 'reply']);
+export type HintMode = z.infer<typeof HintModeSchema>;
+
+export const HintRequestSchema = z.strictObject({
+  consent: z.literal(true),
+  host,
+  pageType: PageTypeSchema,
+  contextText: z.string().min(1).max(MAX_CONTEXT_CHARS),
+  mode: HintModeSchema,
+  reply: z.string().min(1).max(500).optional(),
+  previous: HintResponseSchema.optional(),
+});
+export type HintRequest = z.infer<typeof HintRequestSchema>;
+
+/** Why a hint could not be fetched — each has its own UI state. */
+export const HintErrorSchema = z.enum([
+  'not_configured',
+  'network',
+  'rate_limited',
+  'cooldown',
+  'bad_response',
+]);
+export type HintError = z.infer<typeof HintErrorSchema>;
+
+/** The exact request body that left the browser, for the transparency drawer. */
+export const LastSentSchema = z.strictObject({
+  at: z.number(),
+  host,
+  pageType: PageTypeSchema,
+  mode: HintModeSchema,
+  body: z.string().max(20_000),
+});
+export type LastSent = z.infer<typeof LastSentSchema>;
+
+export const SensitivitySchema = z.union([z.literal(0), z.literal(1), z.literal(2)]);
+export type Sensitivity = z.infer<typeof SensitivitySchema>;
+
+export const FeedbackActionSchema = z.enum([
+  'yes',
+  'biggerHint',
+  'no',
+  'notHelpful',
+  'snooze',
+  'neverThisSite',
+]);
+export type FeedbackAction = z.infer<typeof FeedbackActionSchema>;
 
 export const MessageSchema = z.discriminatedUnion('type', [
-  // popup ⇄ background
-  z.strictObject({ type: z.literal('getStatus') }),
+  // popup or content → background
+  z.strictObject({ type: z.literal('getStatus'), host: host.optional() }),
+  // popup → background
   z.strictObject({ type: z.literal('setEnabled'), enabled: z.boolean() }),
+  z.strictObject({ type: z.literal('setDebug'), enabled: z.boolean() }),
+  z.strictObject({ type: z.literal('setSnooze'), on: z.boolean() }),
+  z.strictObject({ type: z.literal('setSuppressed'), host, suppressed: z.boolean() }),
+  z.strictObject({ type: z.literal('setSensitivity'), level: SensitivitySchema }),
+  z.strictObject({ type: z.literal('resetLearning') }),
+  z.strictObject({ type: z.literal('getLastSent') }),
+  z.strictObject({ type: z.literal('clearData') }),
+  z.strictObject({ type: z.literal('checkProxy') }),
+  /** after the popup obtained the host permission: start watching that origin */
+  z.strictObject({ type: z.literal('enableSite'), origin: z.string().url().max(300) }),
+  z.strictObject({ type: z.literal('disableSite'), origin: z.string().url().max(300) }),
   // content → background
   z.strictObject({ type: z.literal('struggleDetected'), score: StruggleScoreSchema }),
   z.strictObject({ type: z.literal('hintRequest'), payload: HintRequestSchema }),
-  z.strictObject({ type: z.literal('feedback'), action: FeedbackActionSchema }),
+  z.strictObject({
+    type: z.literal('feedback'),
+    action: FeedbackActionSchema,
+    pageType: PageTypeSchema,
+  }),
 ]);
 export type Message = z.infer<typeof MessageSchema>;
 export type MessageType = Message['type'];
 
-export const StatusSchema = z.strictObject({ enabled: z.boolean() });
+export const ScaleSchema = z.strictObject({
+  coding: z.number(),
+  article: z.number(),
+  video: z.number(),
+  generic: z.number(),
+});
+
+/** What popup/content need to know, computed for one host. */
+export const StatusSchema = z.strictObject({
+  enabled: z.boolean(),
+  debug: z.boolean(),
+  snoozedUntil: z.number().nullable(),
+  suppressed: z.boolean(),
+  scale: ScaleSchema,
+  sensitivity: SensitivitySchema,
+  blockedHosts: z.array(host).max(500),
+});
 export type Status = z.infer<typeof StatusSchema>;
 
 // Every reply from the background is a Result; callers validate it too.
 export const ResultSchema = z.discriminatedUnion('ok', [
-  z.strictObject({ ok: z.literal(true), status: StatusSchema.optional() }),
+  z.strictObject({
+    ok: z.literal(true),
+    status: StatusSchema.optional(),
+    hint: HintResponseSchema.optional(),
+    lastSent: LastSentSchema.nullable().optional(),
+    proxy: z
+      .strictObject({ url: z.string(), reachable: z.boolean(), configured: z.boolean() })
+      .optional(),
+  }),
   z.strictObject({ ok: z.literal(false), error: z.string().max(200) }),
 ]);
 export type Result = z.infer<typeof ResultSchema>;
@@ -58,7 +136,35 @@ export type Result = z.infer<typeof ResultSchema>;
 export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'content'>> = {
   getStatus: ['popup', 'content'],
   setEnabled: ['popup'],
+  setDebug: ['popup'],
+  setSnooze: ['popup'],
+  setSuppressed: ['popup'],
+  setSensitivity: ['popup'],
+  resetLearning: ['popup'],
+  getLastSent: ['popup'],
+  clearData: ['popup'],
+  checkProxy: ['popup'],
+  enableSite: ['popup'],
+  disableSite: ['popup'],
   struggleDetected: ['content'],
   hintRequest: ['content'],
   feedback: ['content'],
 };
+
+// ---- popup → content (chrome.tabs.sendMessage) ----
+
+export const TabMessageSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('getTabState') }),
+]);
+
+export const TabStateSchema = z.strictObject({
+  pageType: PageTypeSchema,
+  watching: z.boolean(),
+  reason: z.enum(['off', 'snoozed', 'suppressed']).nullable(),
+  score: z.number(),
+  threshold: z.number(),
+  kinds: z.number(),
+  minKinds: z.number(),
+  evidence: z.array(z.string().max(500)).max(20),
+});
+export type TabState = z.infer<typeof TabStateSchema>;

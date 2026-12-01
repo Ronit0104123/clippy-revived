@@ -1,14 +1,9 @@
 import { defineManifest } from '@crxjs/vite-plugin';
 import pkg from './package.json' with { type: 'json' };
+import { CONTENT_MATCHES } from './src/shared/sites';
 
 // Permissions are deliberately minimal — see README "Permissions justification"
 // and .kiro/steering/security.md before changing anything here.
-export const CONTENT_MATCHES = [
-  'https://leetcode.com/problems/*',
-  'https://www.youtube.com/watch*',
-  'http://localhost/*',
-  'http://127.0.0.1/*',
-];
 
 export default defineManifest({
   manifest_version: 3,

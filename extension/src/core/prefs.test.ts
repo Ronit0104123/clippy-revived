@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyFeedback,
+  blockedReason,
+  DEFAULT_PREFS,
+  nextScale,
+  parsePrefs,
+  SNOOZE_MS,
+  statusFor,
+} from './prefs';
+
+const host = 'leetcode.com';
+
+describe('parsePrefs', () => {
+  it('defaults when empty', () => {
+    expect(parsePrefs(undefined)).toEqual({
+      enabled: true,
+      debug: false,
+      snoozedUntil: null,
+      suppressedHosts: [],
+      scale: { coding: 1, article: 1, video: 1, generic: 1 },
+      sensitivity: 1,
+    });
+  });
+
+  it('repairs corrupt fields one by one', () => {
+    const p = parsePrefs({ enabled: false, debug: 'x', suppressedHosts: 7, scale: { coding: 99 } });
+    expect(p.enabled).toBe(false);
+    expect(p.debug).toBe(false);
+    expect(p.suppressedHosts).toEqual([]);
+    expect(p.scale.coding).toBe(1);
+  });
+});
+
+describe('snooze / suppression', () => {
+  it('snooze lasts 30 min', () => {
+    const p = applyFeedback(DEFAULT_PREFS, 'snooze', host, 'coding', 0);
+    expect(blockedReason(statusFor(p, host, SNOOZE_MS - 1), SNOOZE_MS - 1)).toBe('snoozed');
+    expect(blockedReason(statusFor(p, host, SNOOZE_MS + 1), SNOOZE_MS + 1)).toBeNull();
+  });
+
+  it('never-this-site only affects that host', () => {
+    const p = applyFeedback(DEFAULT_PREFS, 'neverThisSite', host, 'coding', 0);
+    expect(blockedReason(statusFor(p, host, 0), 0)).toBe('suppressed');
+    expect(blockedReason(statusFor(p, 'youtube.com', 0), 0)).toBeNull();
+  });
+
+  it('suppressing twice does not duplicate', () => {
+    let p = applyFeedback(DEFAULT_PREFS, 'neverThisSite', host, 'coding', 0);
+    p = applyFeedback(p, 'neverThisSite', host, 'coding', 0);
+    expect(p.suppressedHosts).toEqual([host]);
+  });
+
+  it('off beats everything', () => {
+    expect(blockedReason(statusFor({ ...DEFAULT_PREFS, enabled: false }, host, 0), 0)).toBe('off');
+  });
+});
+
+describe('calibration', () => {
+  it('no raises, yes lowers, other actions keep', () => {
+    expect(nextScale(1, 'no')).toBe(1.1);
+    expect(nextScale(1, 'yes')).toBe(0.95);
+    expect(nextScale(1, 'snooze')).toBe(1);
+  });
+
+  it('is clamped to [0.8, 1.6]', () => {
+    let s = 1;
+    for (let i = 0; i < 50; i++) s = nextScale(s, 'no');
+    expect(s).toBe(1.6);
+    for (let i = 0; i < 50; i++) s = nextScale(s, 'yes');
+    expect(s).toBe(0.8);
+  });
+
+  it('feedback changes only that page type', () => {
+    const p = applyFeedback(DEFAULT_PREFS, 'no', host, 'video', 0);
+    expect(p.scale).toEqual({ coding: 1, article: 1, video: 1.1, generic: 1 });
+  });
+});
+
+describe('sensitivity', () => {
+  it('scales the threshold: less often = higher bar', async () => {
+    const { effectiveScale } = await import('./prefs');
+    const base = statusFor(DEFAULT_PREFS, host, 0);
+    expect(effectiveScale({ ...base, sensitivity: 0 }, 'coding')).toBe(1.3);
+    expect(effectiveScale({ ...base, sensitivity: 2 }, 'coding')).toBe(0.8);
+  });
+});
