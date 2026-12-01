@@ -1,0 +1,7 @@
+name = "clippy-proxy"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+# Secrets (never in this file):
+#   local:  proxy/.dev.vars  -> OPENAI_API_KEY=..., MODEL=gpt-4o-mini
+#   deploy: npx wrangler secret put OPENAI_API_KEY ; npx wrangler secret put MODEL
