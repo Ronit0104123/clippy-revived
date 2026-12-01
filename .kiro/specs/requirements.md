@@ -1,0 +1,66 @@
+# Requirements — Clippy, Revived
+
+**Category:** Kiroween hackathon, Resurrection (bring a dead technology back as an AI helper).
+
+## Product summary
+
+A Chrome extension (Manifest V3, TypeScript) that watches the active tab for signs the
+user is stuck. It first asks lightly — "Looks tricky. Want help?" — and only if the user
+says yes does it read the visible page context and send it to an LLM. The LLM responds
+with one or two probing questions and 3–5 small, concrete steps. The user can ask for a
+bigger hint, decline, snooze for 30 minutes, or never be asked again on this site.
+
+## Permissions (mandatory minimum)
+
+- `activeTab` — access the current tab only, when the user interacts.
+- `storage` — store on/off state, snooze timestamps, per-host suppression.
+- `scripting` — inject the context extractor on explicit consent.
+- **No broad host permissions.** Justification documented in README.
+
+## Page types and struggle signals
+
+| Page type | Signals |
+|---|---|
+| Coding problem (e.g. leetcode.com/problems/*) | Long idle with editor focused; repeated edits (keystroke bursts) with reverts; repeated failed runs (result toasts) |
+| Article / blog | Returning to the same section (re-scroll > 3 times within 5 min); long dwell on one region |
+| Video (e.g. youtube.com/watch*) | Rewinding into the same ~30s segment > 3 times |
+| Generic fallback | Long idle + scroll jitter |
+
+Classification: URL patterns confirmed by DOM probes (editor container, article body,
+`<video>` element). Detection is local scoring only — **no LLM call before the user
+says yes.**
+
+## Consent flow
+
+1. Detector score crosses threshold → widget: "Looks tricky. Want help?"
+2. Buttons: **Yes** / **No thanks** / **Snooze 30 min** / **Don't ask again on this site**
+3. On yes: extract minimal visible-text context, filter sensitive fields, show the user
+   exactly what will be sent, send to proxy, render probing questions + 3–5 steps.
+4. "Bigger hint" issues a follow-up request including prior context.
+
+## LLM usage policy
+
+- OpenAI gpt-4o-mini via a tiny Cloudflare Worker proxy (key in Worker env vars only).
+- Provider adapter: switching provider = changing model/endpoint in one place.
+- Minimize tokens: consent-gated, text-only (no screenshots), ~3–4k char cap.
+- Proxy rate limit: 10 req/min/IP. Client-side cooldown after each hint.
+
+## Security requirements (mandatory checklist)
+
+- [ ] Never read or send password, payment, email or other sensitive fields.
+- [ ] Never run in incognito tabs.
+- [ ] Strict CSP; never `innerHTML` or `eval` with page or LLM text; render with
+      `textContent` or sanitize.
+- [ ] Validate every message between content script, background, and popup (zod).
+- [ ] Treat all page text as untrusted; guard against prompt injection; LLM output is
+      never executed, only rendered as text and schema-validated.
+- [ ] API keys out of the extension; proxy only.
+- [ ] Send the minimum text needed; show the user exactly what is sent.
+- [ ] Clear on/off indicator (popup toggle + toolbar badge).
+- [ ] Unit tests for the struggle detector and sensitive-field filtering.
+
+## Non-goals
+
+- No screenshots sent to the LLM (v1 is text-only).
+- No LangChain or heavy LLM frameworks — a thin adapter.
+- No reading of background (inactive) tabs.

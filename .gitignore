@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.zip
+
+# Environment / secrets — NEVER commit
+.env
+.env.*
+!.env.example
+*.dev.vars
+.wrangler/
+
+# OS noise
+.DS_Store
+
+# NOTE: .kiro/ is intentionally NOT ignored — it must live in the repo.

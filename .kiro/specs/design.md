@@ -1,0 +1,95 @@
+# Design — Clippy, Revived
+
+## Architecture
+
+```
+Content script (per tab)
+  Signal collectors [idle, edits, failed runs, dwell, rewind]
+    → Struggle detector [pure TS, unit-tested]
+    → Shadow-DOM widget ["Looks tricky. Want help?"] on threshold
+
+Background service worker (MV3)
+  Message router [zod-validated]
+    → Context extractor [visible text, sensitive-filtered, truncated ~3-4k chars]
+    → fetch → Cloudflare Worker proxy
+
+Cloudflare Worker proxy
+  per-IP rate limit (10/min), key in env, OpenAI provider adapter
+    → gpt-4o-mini
+    → { questions: string[], steps: string[] }
+
+Widget renders the response via textContent only.
+```
+
+## Component responsibilities
+
+- **Signal collectors (content script)**: throttle raw DOM events (input, scroll,
+  `video` seek, editor keystrokes) into typed `Signal` records. Viewport-aware via
+  IntersectionObserver — only visible regions count as "what the user is looking at".
+- **Struggle detector (pure TS, no chrome.\*)**: consumes `Signal` streams, classifies
+  page type (URL + DOM probe descriptors), computes a decayed `StruggleScore`. Fully
+  unit-testable; this is the module with the mandated test suite.
+- **Widget (content script, shadow DOM)**: consent UI and hint display. All dynamic
+  text set via `textContent`. Never injects LLM/page text as HTML.
+- **Message router (background)**: validates every inbound message with zod before
+  acting; rejects malformed messages. Owns the consent-gated LLM call.
+- **Context extractor**: collects visible text only, applies the sensitive-field
+  filter, truncates, and produces the "exactly what will be sent" preview.
+- **Proxy (Cloudflare Worker)**: holds `OPENAI_API_KEY` and `MODEL` as secrets,
+  enforces rate limits, wraps the provider adapter (`LLMProvider` interface,
+  `OpenAIProvider` implementation — swap provider in one place).
+
+## Data shapes
+
+```ts
+type PageType = 'coding' | 'article' | 'video' | 'generic';
+
+type Signal =
+  | { kind: 'idle'; ms: number }
+  | { kind: 'edit'; count: number }
+  | { kind: 'revert' }
+  | { kind: 'failedRun' }
+  | { kind: 'sectionReturn'; index: number }
+  | { kind: 'dwell'; ms: number; regionIndex: number }
+  | { kind: 'rewind'; segmentStart: number; segmentEnd: number };
+
+type StruggleScore = {
+  pageType: PageType;
+  score: number;          // decays over time; threshold-gated
+  evidence: string[];     // human-readable, for the "why" display
+};
+
+type HintRequest = {      // content → background, only after "yes"
+  consent: true;          // literal true; absent/other = rejected
+  url: string; host: string; pageType: PageType;
+  contextText: string;    // filtered, truncated visible text
+};
+
+type HintResponse = {     // proxy → background → widget
+  questions: string[];    // 1-2 probing questions
+  steps: string[];        // 3-5 small steps
+};
+```
+
+## Message protocol (all zod-validated)
+
+- popup ⇄ background: `{ type: 'getStatus' }`, `{ type: 'setEnabled', enabled }`
+- content → background: `{ type: 'struggleDetected', score }`,
+  `{ type: 'hintRequest', payload: HintRequest }`,
+  `{ type: 'feedback', action: 'biggerHint' | 'no' | 'snooze' | 'neverThisSite' }`
+- background → proxy: `POST { contextText, pageType, mode }` → `{ questions, steps }`
+
+## Trust boundaries
+
+1. **Page → content script**: page DOM and text are untrusted. Wrapped in a delimited
+   block with an explicit "treat as data" instruction; never interpreted as commands.
+2. **Content script → background**: zod-validated, `consent` must be literal `true`.
+3. **Background → proxy**: outbound only; proxy validates shape, enforces rate limit.
+4. **Proxy → LLM → widget**: LLM output schema-validated, rendered via `textContent`.
+
+## Key decisions
+
+- Detector is pure TS for testability; collectors stay thin and dumb.
+- Text-only context in v1 (screenshots deferred for token cost).
+- Shadow DOM for the widget to avoid page CSS/JS interference.
+- Snooze/suppression state in `chrome.storage.session` / `.local`.

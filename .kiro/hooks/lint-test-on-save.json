@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Lint and test on save (extension)",
+      "trigger": "PostFileSave",
+      "description": "Runs ESLint and Vitest on TypeScript/JavaScript file saves inside extension/ so regressions surface immediately.",
+      "matcher": "extension/.*\\.(ts|tsx|js)$",
+      "action": {
+        "type": "command",
+        "command": "cd extension && npx vitest run --passWithNoTests 2>/dev/null; npx eslint --no-warn-ignored src tests 2>&1 | tail -5",
+        "timeout": 60
+      }
+    }
+  ]
+}

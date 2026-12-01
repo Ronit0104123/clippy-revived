@@ -1,0 +1,10 @@
+{
+  "name": "@clippy/extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node -e \"process.exit(0)\"",
+    "build": "echo 'vite build arrives in Task 2' && exit 0"
+  }
+}
