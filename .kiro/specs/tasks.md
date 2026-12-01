@@ -12,7 +12,7 @@
 - Local git init + initial commit (.kiro visible in `git ls-files`).
 - Demo: `npm run lint` + `npm test` pass.
 
-## Task 2: Extension skeleton with validated message bus
+## Task 2: Extension skeleton with validated message bus ✅
 
 - Vite + @crxjs/vite-plugin + TypeScript; manifest with activeTab/storage/scripting
   and strict CSP.
@@ -20,7 +20,7 @@
 - zod message schemas for popup ⇄ background ⇄ content; unit tests for validators.
 - Demo: load unpacked, toggle works, validator tests green.
 
-## Task 3: Struggle detector core (TDD)
+## Task 3: Struggle detector core (TDD) ✅
 
 - Pure TS: Signal types, PageType classifier (URL + DOM probes), decayed scoring,
   thresholds per page type.
@@ -28,7 +28,7 @@
 - Demo: detector suite green; Node script replays a recorded signal stream and
   prints the score timeline.
 
-## Task 4: Content-script signal collectors + consent UI
+## Task 4: Content-script signal collectors + consent UI ✅
 
 - Collectors: input-idle, editor keystrokes, scroll sampling, video seek/rewind;
   throttled, IntersectionObserver viewport awareness.
@@ -36,7 +36,7 @@
   textContent only. Wire collectors → detector → widget (no LLM yet).
 - Demo: idle on a local test page triggers the widget; decline/snooze suppresses it.
 
-## Task 5: Context extraction, sensitive-field filter (TDD), proxy, first hint
+## Task 5: Context extraction, sensitive-field filter (TDD), proxy, first hint ✅
 
 - Pure `extractContext()`: visible text, sensitive-field redaction, truncation.
   Test-first (passwords, emails, payment patterns, form values).
@@ -46,7 +46,7 @@
 - Demo: full flow on a local mock coding-problem page; redaction tests green;
   rate limit returns 429 when hammered.
 
-## Task 6: Feedback controls and state
+## Task 6: Feedback controls and state (mostly done: snooze, never-on-site, calibration, popup)
 
 - Bigger hint (follow-up with prior context), snooze 30 min, never-ask-again per
   host, global on/off with toolbar badge + popup indicator.

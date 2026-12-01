@@ -38,23 +38,49 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
 ## Quick start
 
 ```bash
-git clone https://github.com/<you>/kiro-clippy
-cd kiro-clippy
 npm install
+npm test            # extension + proxy unit and component tests
 npm run lint
-npm test
 ```
 
-### Load the extension
+### 1. Run the hint proxy locally
+
+```bash
+cp proxy/.dev.vars.example proxy/.dev.vars   # then put your OpenAI key in it
+npm run dev -w @clippy/proxy                 # http://localhost:8787
+```
+
+### 2. Build and load the extension
 
 ```bash
 npm run build -w @clippy/extension
 ```
 
-Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick
-`extension/dist`. The toolbar badge shows **ON**/**OFF**; the popup toggles it.
+Open `chrome://extensions`, enable **Developer mode**, **Load unpacked** → `extension/dist`.
+After every rebuild, click the reload icon on the extension and reload open tabs.
 
-> Deploying the Cloudflare Worker proxy arrives in Task 5.
+### 3. Try it
+
+```bash
+npm run pages -w @clippy/extension          # mock pages on http://localhost:5180
+```
+
+Open `http://localhost:5180/coding.html`, press **Run** a few times (it fails on purpose)
+and undo in the editor. Turn on _Settings → Show the detection overlay_ to watch the
+score. `npm run replay -w @clippy/extension` replays a recorded session in the terminal.
+
+To point the extension at a deployed proxy, set `PROXY_URL` in a repo-root `.env`
+(see `.env.example`) before building.
+
+## Project layout
+
+| Path                       | What                                                                   |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `extension/src/core`       | Pure logic: detector, classifier, context extraction, redaction, prefs |
+| `extension/src/content`    | Signal collectors, on-page helper card, debug overlay                  |
+| `extension/src/background` | Validated message router, proxy client, per-site opt-in                |
+| `extension/src/popup`      | Popup UI (Home, What was sent, Settings)                               |
+| `proxy/`                   | Cloudflare Worker: validation, rate limit, prompt, OpenAI adapter      |
 
 ## Permissions justification
 
@@ -73,10 +99,11 @@ is disabled in the manifest.
 ## Data policy
 
 - **Before you say yes:** zero network requests. Detection is entirely local.
-- **After you say yes:** the visible page text (sensitive fields removed, truncated
-  to a few thousand characters) is sent once to our rate-limited proxy, which forwards
-  it to gpt-4o-mini. The proxy keeps no logs of content.
-- **You can audit it:** the widget shows the exact payload before sending, every time.
+- **After you say yes:** the visible page text and, on coding pages, the code in the
+  editor (redacted, capped at 3,500 characters) are sent to the rate-limited proxy,
+  which forwards them to gpt-4o-mini. The proxy logs no content.
+- **You can audit it:** the card shows the exact text before sending, and the popup's
+  _What was sent_ tab keeps the last request until the browser closes.
 - **Never sent:** password, payment, email, and other sensitive fields; the full URL
   (only the host); incognito tabs are excluded entirely.
 - **Control:** global on/off, snooze 30 min, and per-site "don't ask again".

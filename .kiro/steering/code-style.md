@@ -13,4 +13,5 @@
   typescript-eslint + `no-eval`/`no-implied-eval` as errors.
 - Names: `Signal`, `StruggleScore`, `HintRequest`, `HintResponse` per
   .kiro/specs/design.md — don't rename unilaterally.
-- Commit messages: `task-N: <summary>` for task-scoped work.
+- Commit messages: Conventional Commits — `feat(extension): …`, `fix(proxy): …`, `test: …`,
+  `docs: …`, `chore: …`. Imperative, lowercase, ≤ 72 chars; one logical change per commit.
