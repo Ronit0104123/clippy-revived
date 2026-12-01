@@ -17,15 +17,21 @@ bigger hint, decline, snooze for 30 minutes, or never be asked again on this sit
 - `scripting` — inject the context extractor on explicit consent.
 - **No broad host permissions.** Justification documented in README.
 - Passive detection needs a content script running _before_ any user gesture, which
-  `activeTab` cannot provide. So content scripts are declared only for a **narrow
-  static allow-list** (`leetcode.com/problems/*`, `youtube.com/watch*`, `localhost`
-  test pages). Any other site is opt-in: the user enables it from the popup, which
-  requests that one origin via `optional_host_permissions` (granted per origin, at
-  runtime, revocable).
+  `activeTab` cannot provide, so content scripts are declared for
+  `leetcode.com/problems/*` and `youtube.com/watch*` (plus `localhost` for development).
 - Manifest sets `"incognito": "not_allowed"`; the background also rejects any message
   whose `sender.tab.incognito` is true.
 - The proxy sends CORS headers for the extension origin, so no host permission is
   needed for the proxy URL.
+
+## Scope (current)
+
+LeetCode problem pages (primary) and YouTube watch pages. Different sites need
+different signals and settings, so articles and other sites are deferred; the detector
+keeps the article config but the manifest does not match those sites.
+
+Struggle on LeetCode is judged against a per-difficulty time budget
+(docs/leetcode-budgets.md), with a Practice / Interview pace setting.
 
 ## Page types and struggle signals
 

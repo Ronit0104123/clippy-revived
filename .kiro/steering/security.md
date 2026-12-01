@@ -26,8 +26,8 @@ These rules are non-negotiable for every change in this repo.
 - Extension permissions are exactly: `activeTab`, `storage`, `scripting`. Adding any
   other permission requires updating the README justification first.
 - Host access: static content-script `matches` only for the allow-list in
-  requirements.md; everything else via per-origin `optional_host_permissions`
-  requested from a user gesture. Never `<all_urls>` in `host_permissions`.
+  requirements.md (LeetCode problems, YouTube watch pages, localhost). Never `<all_urls>`, no
+  `host_permissions`, no `optional_host_permissions`.
 - Manifest CSP: no `unsafe-eval`; no remote code; scripts bundled locally.
 
 ## Message & trust boundaries

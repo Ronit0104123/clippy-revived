@@ -96,9 +96,14 @@ type HintResponse = {
 - Text-only context in v1 (screenshots deferred for token cost).
 - Shadow DOM for the widget to avoid page CSS/JS interference.
 - Snooze/suppression state in `chrome.storage.session` / `.local`.
-- Content scripts are statically matched only on an allow-list (LeetCode problems,
-  YouTube watch, localhost); other origins are opt-in via `optional_host_permissions`
-  - `chrome.scripting.registerContentScripts` (wired in Task 6/8).
+- Content scripts are statically matched only on LeetCode problem pages and YouTube
+  watch pages (plus localhost for development). No optional host permissions.
+- YouTube: the hint context is built from the video title, channel, the re-watched
+  range and captions from that range (buffered in memory from `.ytp-caption-segment`),
+  never from the general page text (comments, recommendations).
+- LeetCode: per-problem progress (difficulty, active time, failed runs, solved) lives in
+  `chrome.storage.local` under `progress:<slug>`, expires after 3 days, and feeds a
+  time-on-task signal scored against a per-difficulty budget.
 - Incognito: manifest `"incognito": "not_allowed"` plus a `sender.tab.incognito`
   check in the message router (defence in depth).
 - Message schemas live in one module (`extension/src/shared/messages.ts`) as a zod

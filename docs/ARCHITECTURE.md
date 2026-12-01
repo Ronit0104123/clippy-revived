@@ -1,0 +1,118 @@
+# Architecture
+
+Clippy is a Chrome extension (Manifest V3) plus a small Cloudflare Worker. The extension
+watches how you work on a LeetCode problem or a YouTube video, decides locally when you
+seem stuck, and — only if you say yes — sends a small, previewed piece of context (problem
+text and your code, or the video part you keep re-watching) to the Worker, which asks an
+LLM for a hint.
+
+## The four running pieces
+
+```
+ LeetCode / YouTube tab                    Extension (your browser)                     Cloudflare
+┌──────────────────────────┐  messages  ┌──────────────────────────────┐   HTTPS    ┌──────────────┐
+│ CONTENT SCRIPT           │──────────▶ │ BACKGROUND (service worker)  │──────────▶ │ PROXY        │──▶ OpenAI
+│ content/index.ts         │ ◀────────── │ background/index.ts          │ ◀────────── │ proxy/src    │
+│  collectors → detector   │            │  router: validate + decide   │            │ key, limits  │
+│  → helper card (widget)  │            │  storage: prefs, last sent   │            └──────────────┘
+└──────────────────────────┘            └──────────────────────────────┘
+             ▲  "what's happening?"                    ▲
+             └───────────── POPUP (popup/main.ts → app.ts) ──┘  settings, status, what was sent
+```
+
+| Piece          | Runs                            | Lives for                                       | Entry file                          |
+| -------------- | ------------------------------- | ----------------------------------------------- | ----------------------------------- |
+| Content script | Inside each LeetCode tab        | Until the tab closes or reloads                 | `extension/src/content/index.ts`    |
+| Background     | Chrome's extension process      | Seconds at a time; Chrome restarts it on demand | `extension/src/background/index.ts` |
+| Popup          | When you click the toolbar icon | Until it closes                                 | `extension/src/popup/main.ts`       |
+| Proxy          | Cloudflare edge                 | Per request                                     | `proxy/src/index.ts`                |
+
+They never call each other's functions. They only exchange **messages**, and every
+message is checked against a zod schema in `extension/src/shared/messages.ts`.
+
+## Folder map
+
+```
+extension/src/
+  core/        Pure logic. No chrome.* calls, so all of it is unit-tested in Node.
+  content/     Runs in the page: collects signals, owns the helper card.
+  background/  The gatekeeper: validates every message, stores settings, calls the proxy.
+  popup/       Toolbar popup UI.
+  shared/      Things two or more pieces need: message schemas, send(), site list.
+  ui/          Shared look: design tokens, icons, mascot, DOM helper, "what is sent" view.
+proxy/src/     The Worker: request validation, rate limit, prompt, OpenAI adapter.
+```
+
+## Two flows to know
+
+### 1. Detecting that you're stuck (all local)
+
+1. `content/index.ts` starts when Chrome loads a matching page (`manifest.config.ts`
+   → `content_scripts`).
+2. `content/collectors.ts` turns raw browser events into `Signal`s: keystrokes in the
+   editor, Ctrl/Cmd+Z, "Wrong Answer" / "Accepted" appearing, idle time.
+3. `content/problem.ts` tracks the current LeetCode problem: difficulty badge, **active**
+   time, failed runs, solved. Saved in `chrome.storage.local` so a reload keeps the clock.
+   On YouTube, `content/video.ts` instead remembers which part you keep rewinding and
+   buffers on-screen captions in memory.
+4. Every second, signals go into `core/detector.ts`, which scores them against the
+   time budget for that difficulty (`core/leetcode.ts`).
+5. When `detector.shouldPrompt()` says yes, `content/widget.ts` shows
+   _"Looks tricky. Want help?"_. Nothing has left the browser yet.
+
+### 2. Getting a hint (only after "Yes")
+
+1. The card calls `core/extract.ts` to build the text: on LeetCode, visible problem text +
+   editor code; on YouTube, title, channel, the re-watched range and its captions
+   (`buildVideoContext`). `core/redact.ts` removes emails, card numbers and keys. You see
+   it first.
+2. On **Send**, the content script sends a `hintRequest` message (with `consent: true`).
+3. `background/router.ts` checks it (right sender, right host, not paused, cooldown),
+   stores a copy for the popup's _What was sent_ tab, and calls `background/proxy.ts`.
+4. The Worker (`proxy/src/handler.ts`) validates, rate-limits, builds the prompt
+   (`prompt.ts`, page text fenced off as untrusted data) and calls OpenAI (`provider.ts`).
+5. The reply is validated on the Worker **and** in the background, then the card renders
+   it with `textContent` only.
+
+## Read these first
+
+| Priority | File                   | Why                                                         |
+| -------- | ---------------------- | ----------------------------------------------------------- |
+| 1        | `shared/messages.ts`   | The contract. Every message and data shape in one place.    |
+| 2        | `background/router.ts` | What each message does and every security check. Short.     |
+| 3        | `content/index.ts`     | How collectors, detector, problem tracker and card connect. |
+| 4        | `core/detector.ts`     | When Clippy asks. The `CONFIGS` table holds the weights.    |
+| 5        | `core/leetcode.ts`     | Difficulty → time budgets, active-time rules.               |
+| 6        | `proxy/src/prompt.ts`  | What the model is told.                                     |
+
+Skim once: `content/collectors.ts`, `content/problem.ts`, `core/extract.ts`,
+`core/redact.ts`, `core/prefs.ts`, `proxy/src/handler.ts`.
+
+Safe to skip until you change them: `content/widget.ts` and `popup/app.ts` (large but
+mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
+
+## Where to make common changes
+
+| I want to…                    | Change                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Make Clippy ask sooner/later  | `CONFIGS.coding` in `core/detector.ts`, or `BUDGET_MIN` in `core/leetcode.ts`                                                |
+| Detect a new kind of struggle | Add a `Signal` in `core/signals.ts`, emit it in `content/collectors.ts`, score it in `core/detector.ts`                      |
+| Add a setting                 | `core/prefs.ts` (stored shape) → a message in `shared/messages.ts` → a case in `background/router.ts` → UI in `popup/app.ts` |
+| Change what is sent           | `core/extract.ts` and `core/redact.ts` (both have tests)                                                                     |
+| Change the hint style         | `proxy/src/prompt.ts`                                                                                                        |
+| Swap the LLM provider         | `proxy/src/provider.ts` (implement `LLMProvider`)                                                                            |
+| Tune YouTube                  | Rewind rules in `CONFIGS.video` (`core/detector.ts`); what is sent in `buildVideoContext` (`core/extract.ts`)                |
+| Support another site          | Add its URL to `shared/sites.ts`, a classifier rule in `core/classifier.ts`, and collectors for its DOM                      |
+
+## Rules the code follows
+
+- **`core/` never touches `chrome.*`.** Anything Chrome-specific is passed in, which is
+  why the logic is testable without a browser.
+- **Validate at every boundary.** Messages, stored settings, proxy requests and model
+  replies all go through zod.
+- **Never render page or model text as HTML.** Use `el()` from `ui/dom.ts`, which only
+  sets `textContent`.
+- **No network before consent.** Only `background/proxy.ts` makes requests, and only for
+  a `hintRequest` carrying `consent: true`.
+
+More detail: `.kiro/specs/design.md` (design), `.kiro/steering/` (rules).
