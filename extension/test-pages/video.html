@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock lecture · Dynamic programming - YouTube</title>
+    <style>
+      body {
+        font: 15px/1.5 system-ui;
+        max-width: 760px;
+        margin: 32px auto;
+        padding: 0 16px;
+      }
+      .player {
+        position: relative;
+      }
+      video {
+        width: 100%;
+        border-radius: 12px;
+        background: #000;
+      }
+      .captions {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 48px;
+        text-align: center;
+        pointer-events: none;
+      }
+      .ytp-caption-segment {
+        background: rgba(0, 0, 0, 0.75);
+        color: #fff;
+        padding: 2px 8px;
+        font-size: 18px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="player">
+      <video controls></video>
+      <div class="captions"><span class="ytp-caption-segment" id="cap"></span></div>
+    </div>
+    <h1 class="ytd-watch-metadata">Dynamic programming, explained slowly</h1>
+    <p id="owner"><span id="channel-name">Mock CS Channel</span></p>
+    <p id="description">
+      A walk through memoisation and tabulation with Fibonacci and coin change.
+    </p>
+    <p>
+      <i
+        >Mock page: rewind to the same part (e.g. around 1:00) four times with the arrow keys or the
+        scrubber.</i
+      >
+    </p>
+    <script>
+      const lines = [
+        [0, 'Today we look at dynamic programming.'],
+        [30, 'Start with the naive recursive Fibonacci.'],
+        [55, 'Notice we compute f(n-2) twice.'],
+        [70, 'Memoisation stores each answer the first time.'],
+        [95, 'Tabulation fills the table bottom-up instead.'],
+        [130, 'Now coin change: the state is the remaining amount.'],
+        [170, 'The recurrence takes the min over each coin.'],
+      ];
+      const v = document.querySelector('video');
+      // Load as a blob so seeking works even on servers without range requests.
+      fetch('lecture.webm')
+        .then((r) => r.blob())
+        .then((b) => (v.src = URL.createObjectURL(b)));
+      const cap = document.getElementById('cap');
+      v.addEventListener('timeupdate', () => {
+        let text = '';
+        for (const [t, s] of lines) if (v.currentTime >= t) text = s;
+        cap.textContent = text;
+      });
+    </script>
+  </body>
+</html>

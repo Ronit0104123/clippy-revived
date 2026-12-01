@@ -1,6 +1,7 @@
 import { classifyPage } from '../core/classifier';
 import { createDetector, type Detector } from '../core/detector';
-import { extractContext } from '../core/extract';
+import { buildVideoContext, extractContext } from '../core/extract';
+import { problemSlug } from '../core/leetcode';
 import { blockedReason, effectiveScale } from '../core/prefs';
 import type { Signal } from '../core/signals';
 import { type PageType, type Status, TabMessageSchema, type TabState } from '../shared/messages';
@@ -8,7 +9,9 @@ import { send } from '../shared/send';
 import { adoptCss, el } from '../ui/dom';
 import { startCollectors, type Collectors } from './collectors';
 import { createHud, HUD_CSS } from './hud';
+import { createProblemTracker, pruneStaleProgress, type ProblemTracker } from './problem';
 import { probeDom } from './probes';
+import { createVideoTracker, type VideoTracker } from './video';
 import { createWidget, WIDGET_CSS } from './widget';
 
 // Orchestrator: collectors → detector → widget. One instance per tab.
@@ -24,19 +27,24 @@ async function main() {
   let pageType: PageType = 'generic';
   let detector: Detector = createDetector(pageType);
   let collectors: Collectors | null = null;
+  let problem: ProblemTracker | null = null;
+  let video: VideoTracker | null = null;
   let url = location.href;
   let ticks = 0;
   let lastIdleMs = 0;
   const recent: Array<{ at: number; signal: Signal }> = [];
 
   const reason = () => (status ? blockedReason(status, Date.now()) : 'off');
+  const mode = () => status?.practiceMode ?? 'practice';
 
   const emit = (signal: Signal) => {
     if (reason()) return; // off / snoozed / suppressed: collect nothing
     const now = Date.now();
     if (signal.kind === 'idle') lastIdleMs = signal.ms;
+    problem?.onSignal(signal);
+    video?.onSignal(signal);
     detector.push(signal, now);
-    if (signal.kind !== 'idle' && signal.kind !== 'dwell' && signal.kind !== 'edit') {
+    if (!['idle', 'dwell', 'edit', 'timeOnTask'].includes(signal.kind)) {
       recent.unshift({ at: now, signal });
       recent.length = Math.min(recent.length, RECENT_MAX);
     }
@@ -44,12 +52,15 @@ async function main() {
 
   const applyScale = () => status && detector.setScale(effectiveScale(status, pageType));
 
-  const setup = (type: PageType) => {
+  const setup = async (type: PageType) => {
     collectors?.stop();
     pageType = type;
     detector = createDetector(type);
     applyScale();
     recent.length = 0;
+    const slug = type === 'coding' ? problemSlug(location.href) : null;
+    problem = slug ? await createProblemTracker(slug) : null;
+    video = type === 'video' ? createVideoTracker() : null;
     collectors = startCollectors(type, emit);
   };
 
@@ -61,8 +72,10 @@ async function main() {
 
   const widget = createWidget(root, {
     onFeedback: (action) => void send({ type: 'feedback', action, pageType }).then(refreshStatus),
-    getPreview: () => extractContext(document, pageType),
-    request: async ({ mode, contextText, reply, previous }) => {
+    getPreview: () =>
+      video ? buildVideoContext(video.info()) : extractContext(document, pageType),
+    request: async ({ mode: hintMode, contextText, reply, previous }) => {
+      const p = problem?.get();
       const r = await send({
         type: 'hintRequest',
         payload: {
@@ -70,7 +83,17 @@ async function main() {
           host: location.hostname,
           pageType,
           contextText,
-          mode,
+          mode: hintMode,
+          ...(p
+            ? {
+                problem: {
+                  difficulty: p.difficulty,
+                  minutes: Math.floor(p.activeMs / 60_000),
+                  failedRuns: p.failedRuns,
+                  practiceMode: mode(),
+                },
+              }
+            : {}),
           ...(reply ? { reply } : {}),
           ...(previous ? { previous } : {}),
         },
@@ -97,17 +120,19 @@ async function main() {
   }
 
   await refreshStatus();
-  setup(classifyPage(location.href, probeDom()));
+  await setup(classifyPage(location.href, probeDom()));
+  void pruneStaleProgress();
 
   // Settings changes from the popup apply immediately, no reload needed.
-  chrome.storage.onChanged.addListener((_changes, area) => {
-    if (area === 'local') void refreshStatus();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && 'prefs' in changes) void refreshStatus();
   });
 
   // The popup asks "what's happening in this tab?"
   chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || !TabMessageSchema.safeParse(raw).success) return false;
     const ev = detector.evaluate(Date.now());
+    const p = problem?.get();
     const state: TabState = {
       pageType,
       watching: reason() === null,
@@ -117,25 +142,61 @@ async function main() {
       kinds: ev.kinds,
       minKinds: ev.minKinds,
       evidence: ev.score.evidence,
+      problem: p
+        ? {
+            slug: p.slug,
+            difficulty: p.difficulty,
+            activeMs: p.activeMs,
+            budgetMs: problem?.budget(mode()) ?? 0,
+            failedRuns: p.failedRuns,
+            solved: p.solved,
+          }
+        : null,
+      video: video
+        ? {
+            title: video.info().title.slice(0, 200),
+            rewinds: video.rewindCount(),
+            segment: video.segment(),
+          }
+        : null,
     };
     sendResponse(state);
     return false;
   });
 
+  let busy = false;
   setInterval(() => {
+    if (busy) return; // a setup() is still loading progress
     const now = Date.now();
     ticks++;
 
-    // SPA navigation (LeetCode, YouTube) or a late-loading editor: re-classify.
+    // SPA navigation (LeetCode switches problems without reloading) or a
+    // late-loading editor: re-classify and start fresh for the new problem.
     const type = classifyPage(location.href, probeDom());
     if (location.href !== url || (ticks % 5 === 0 && type !== pageType)) {
+      const slugChanged = problemSlug(location.href) !== problemSlug(url);
       url = location.href;
-      setup(type);
+      if (slugChanged || type !== pageType) {
+        busy = true;
+        void setup(type).finally(() => (busy = false));
+        return;
+      }
     }
 
     collectors?.tick(now);
     const blocked = reason();
-    if (!blocked && !widget.isOpen() && detector.shouldPrompt(now)) {
+    if (!blocked) video?.tick();
+    if (problem && !blocked && collectors) {
+      const p = problem.tick(
+        now,
+        document.visibilityState === 'visible',
+        collectors.lastActivity(),
+      );
+      emit({ kind: 'timeOnTask', ms: p.activeMs, budgetMs: problem.budget(mode()) });
+    }
+
+    const solved = problem?.get().solved ?? false;
+    if (!blocked && !solved && !widget.isOpen() && detector.shouldPrompt(now)) {
       const ev = detector.evaluate(now);
       detector.markPrompted(now);
       widget.showPrompt(ev.score.evidence);
