@@ -48,9 +48,11 @@ describe('consent flow', () => {
     expect(request).not.toHaveBeenCalled();
 
     button('Yes, help me').click();
-    expect(title()).toBe('This is exactly what will be sent');
-    expect(root.querySelector('pre')?.textContent).toBe('Title: Two Sum\nCode:\nfor (...)');
-    expect(root.textContent).toContain('1 item redacted');
+    expect(title()).toBe('Review what will be sent');
+    const preview = root.querySelector('[data-testid="preview"]')!;
+    expect(preview.textContent).toContain('Two Sum');
+    expect(preview.querySelector('pre.code')?.textContent).toBe('for (...)');
+    expect(root.textContent).toContain('1 item removed');
     expect(request).not.toHaveBeenCalled();
 
     button('Send').click();
@@ -59,7 +61,7 @@ describe('consent flow', () => {
       mode: 'first',
       contextText: 'Title: Two Sum\nCode:\nfor (...)',
     });
-    expect(title()).toBe('Here are a few things to try');
+    expect(title()).toBe("Here's a nudge");
   });
 
   it('renders model text as text only', async () => {
@@ -70,6 +72,10 @@ describe('consent flow', () => {
     await flush();
     expect(root.querySelector('img')).toBeNull();
     const steps = [...root.querySelectorAll('ol.steps li')].map((li) => li.textContent);
+    // steps can be ticked off
+    const box = root.querySelector<HTMLInputElement>('ol.steps input')!;
+    box.click();
+    expect(box.closest('li')?.classList.contains('done')).toBe(true);
     expect(steps).toEqual(HINT.steps);
     const chips = [...root.querySelectorAll('.chip')].map((c) => c.textContent);
     expect(chips).toEqual(HINT.questions);
@@ -154,7 +160,21 @@ describe('consent flow', () => {
       retry.click();
       await flush();
       expect(request).toHaveBeenCalledTimes(2);
-      expect(title()).toBe('Here are a few things to try');
+      expect(title()).toBe("Here's a nudge");
     }
+  });
+});
+
+describe('minimize', () => {
+  it('collapses to a pill and restores', () => {
+    const { w } = setup();
+    w.showPrompt([]);
+    root.querySelector<HTMLButtonElement>('[aria-label="Minimize"]')!.click();
+    expect(root.querySelector<HTMLElement>('.card')!.hidden).toBe(true);
+    const pill = root.querySelector<HTMLButtonElement>('.mini')!;
+    expect(pill.hidden).toBe(false);
+    pill.click();
+    expect(root.querySelector<HTMLElement>('.card')!.hidden).toBe(false);
+    expect(w.isOpen()).toBe(true);
   });
 });

@@ -13,7 +13,16 @@ const tabState: TabState = {
   threshold: 4,
   kinds: 1,
   minKinds: 2,
-  evidence: ['2 failed runs in the last 5 min'],
+  evidence: ['2 failed runs in the last 15 min'],
+  problem: {
+    slug: 'two-sum',
+    difficulty: 'easy',
+    activeMs: 12 * 60_000,
+    budgetMs: 20 * 60_000,
+    failedRuns: 2,
+    solved: false,
+  },
+  video: null,
 };
 const lastSent: LastSent = {
   at: NOW,
@@ -48,8 +57,6 @@ function fake(overrides: Partial<PopupApi> = {}) {
     }),
     activeTab: async () => ({ id: 1, url: 'https://leetcode.com/problems/two-sum/' }),
     tabState: async () => tabState,
-    hasOrigin: async () => false,
-    requestOrigin: async () => true,
     reloadTab: async () => {},
     now: () => NOW,
     version: '0.1.0',
@@ -155,5 +162,48 @@ describe('popup: what was sent', () => {
     q<HTMLButtonElement>('#tab-sent')!.click();
     await flush();
     expect(q('[data-testid="sent-empty"]')?.textContent).toMatch(/Nothing has been sent/);
+  });
+});
+
+describe('popup: LeetCode problem', () => {
+  it('shows difficulty, time against budget and failed runs', async () => {
+    const { api } = fake();
+    await mountPopup(root, api).init();
+    const card = q('[data-testid="problem"]')!;
+    expect(card.textContent).toContain('Two sum');
+    expect(card.textContent).toContain('Easy');
+    expect(card.textContent).toContain('12 / 20 min');
+    expect(card.textContent).toContain('2 failed runs');
+  });
+
+  it('switching to interview pace sends setPracticeMode', async () => {
+    const { api, calls } = fake();
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-settings')!.click();
+    q<HTMLInputElement>('#practice-interview')!.click();
+    await flush();
+    expect(calls).toContainEqual({ type: 'setPracticeMode', mode: 'interview' });
+  });
+});
+
+describe('popup: YouTube', () => {
+  it('shows the re-watched part and rewind count', async () => {
+    const { api } = fake({
+      activeTab: async () => ({ id: 1, url: 'https://www.youtube.com/watch?v=abc' }),
+      tabState: async () => ({
+        ...tabState,
+        pageType: 'video',
+        problem: null,
+        video: {
+          title: 'Dynamic programming in 10 min',
+          rewinds: 3,
+          segment: { start: 125, end: 150 },
+        },
+      }),
+    });
+    await mountPopup(root, api).init();
+    const card = q('[data-testid="video"]')!;
+    expect(card.textContent).toContain('Dynamic programming in 10 min');
+    expect(card.textContent).toContain('Rewound to 2:05–2:30 3×');
   });
 });

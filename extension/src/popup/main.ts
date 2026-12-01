@@ -6,8 +6,6 @@ import { POPUP_CSS } from './styles';
 
 // Chrome wiring for the popup. Everything UI-related lives in app.ts.
 
-const pattern = (origin: string) => `${origin}/*`;
-
 const api: PopupApi = {
   send,
   async activeTab() {
@@ -23,8 +21,6 @@ const api: PopupApi = {
       return null; // no content script in that tab
     }
   },
-  hasOrigin: (origin) => chrome.permissions.contains({ origins: [pattern(origin)] }),
-  requestOrigin: (origin) => chrome.permissions.request({ origins: [pattern(origin)] }),
   reloadTab: (tabId) => chrome.tabs.reload(tabId),
   now: Date.now,
   version: chrome.runtime.getManifest().version,
