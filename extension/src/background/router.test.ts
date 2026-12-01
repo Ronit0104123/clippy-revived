@@ -37,7 +37,6 @@ function deps(initial: Partial<Prefs> = {}, outcome: HintOutcome = { ok: true, h
       },
       check: async () => ({ url: 'http://localhost:8787', reachable: true, configured: true }),
     },
-    sites: { enable: async () => true, disable: async () => {} },
   };
   return { d, box };
 }

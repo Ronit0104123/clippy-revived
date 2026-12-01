@@ -5,7 +5,8 @@ export type Signal =
   | { kind: 'idle'; ms: number } // level: current idle duration (0 = active again)
   | { kind: 'edit'; count: number } // activity marker; typing alone is not struggle
   | { kind: 'revert' }
-  | { kind: 'failedRun' }
+  | { kind: 'failedRun'; error?: string } // e.g. "Wrong Answer"
+  | { kind: 'timeOnTask'; ms: number; budgetMs: number } // level: active time vs budget
   | { kind: 'progress' } // passing run / accepted submission: clears struggle
   | { kind: 'sectionReturn'; index: number }
   | { kind: 'dwell'; ms: number; regionIndex: number } // level: dwell on current region

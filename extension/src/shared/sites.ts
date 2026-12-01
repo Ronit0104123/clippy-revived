@@ -1,4 +1,5 @@
-// Sites Clippy watches out of the box (also used by the manifest).
+// Where Clippy runs (also used by the manifest): LeetCode problems, YouTube videos,
+// plus local mock pages for development.
 export const CONTENT_MATCHES = [
   'https://leetcode.com/problems/*',
   'https://www.youtube.com/watch*',

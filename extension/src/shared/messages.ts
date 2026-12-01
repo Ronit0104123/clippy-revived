@@ -26,11 +26,28 @@ export type HintResponse = z.infer<typeof HintResponseSchema>;
 export const HintModeSchema = z.enum(['first', 'bigger', 'reply']);
 export type HintMode = z.infer<typeof HintModeSchema>;
 
+export const DifficultySchema = z.enum(['easy', 'medium', 'hard']);
+export const PracticeModeSchema = z.enum(['practice', 'interview']);
+
+/** What the model is told about the problem so the hint strength fits. */
+export const ProblemContextSchema = z.strictObject({
+  difficulty: DifficultySchema.nullable(),
+  minutes: z
+    .number()
+    .int()
+    .min(0)
+    .max(24 * 60),
+  failedRuns: z.number().int().min(0).max(1000),
+  practiceMode: PracticeModeSchema,
+});
+export type ProblemContext = z.infer<typeof ProblemContextSchema>;
+
 export const HintRequestSchema = z.strictObject({
   consent: z.literal(true),
   host,
   pageType: PageTypeSchema,
   contextText: z.string().min(1).max(MAX_CONTEXT_CHARS),
+  problem: ProblemContextSchema.optional(),
   mode: HintModeSchema,
   reply: z.string().min(1).max(500).optional(),
   previous: HintResponseSchema.optional(),
@@ -79,13 +96,12 @@ export const MessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('setSnooze'), on: z.boolean() }),
   z.strictObject({ type: z.literal('setSuppressed'), host, suppressed: z.boolean() }),
   z.strictObject({ type: z.literal('setSensitivity'), level: SensitivitySchema }),
+  z.strictObject({ type: z.literal('setPracticeMode'), mode: PracticeModeSchema }),
   z.strictObject({ type: z.literal('resetLearning') }),
   z.strictObject({ type: z.literal('getLastSent') }),
   z.strictObject({ type: z.literal('clearData') }),
   z.strictObject({ type: z.literal('checkProxy') }),
-  /** after the popup obtained the host permission: start watching that origin */
-  z.strictObject({ type: z.literal('enableSite'), origin: z.string().url().max(300) }),
-  z.strictObject({ type: z.literal('disableSite'), origin: z.string().url().max(300) }),
+
   // content → background
   z.strictObject({ type: z.literal('struggleDetected'), score: StruggleScoreSchema }),
   z.strictObject({ type: z.literal('hintRequest'), payload: HintRequestSchema }),
@@ -113,6 +129,7 @@ export const StatusSchema = z.strictObject({
   suppressed: z.boolean(),
   scale: ScaleSchema,
   sensitivity: SensitivitySchema,
+  practiceMode: PracticeModeSchema,
   blockedHosts: z.array(host).max(500),
 });
 export type Status = z.infer<typeof StatusSchema>;
@@ -140,12 +157,12 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
   setSnooze: ['popup'],
   setSuppressed: ['popup'],
   setSensitivity: ['popup'],
+  setPracticeMode: ['popup'],
   resetLearning: ['popup'],
   getLastSent: ['popup'],
   clearData: ['popup'],
   checkProxy: ['popup'],
-  enableSite: ['popup'],
-  disableSite: ['popup'],
+
   struggleDetected: ['content'],
   hintRequest: ['content'],
   feedback: ['content'],
@@ -166,5 +183,22 @@ export const TabStateSchema = z.strictObject({
   kinds: z.number(),
   minKinds: z.number(),
   evidence: z.array(z.string().max(500)).max(20),
+  problem: z
+    .strictObject({
+      slug: z.string().max(120),
+      difficulty: DifficultySchema.nullable(),
+      activeMs: z.number().min(0),
+      budgetMs: z.number().min(0),
+      failedRuns: z.number().int().min(0),
+      solved: z.boolean(),
+    })
+    .nullable(),
+  video: z
+    .strictObject({
+      title: z.string().max(200),
+      rewinds: z.number().int().min(0),
+      segment: z.strictObject({ start: z.number(), end: z.number() }).nullable(),
+    })
+    .nullable(),
 });
 export type TabState = z.infer<typeof TabStateSchema>;

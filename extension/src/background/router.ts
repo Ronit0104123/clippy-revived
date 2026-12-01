@@ -48,10 +48,6 @@ export type RouterDeps = {
     send: (body: string) => Promise<HintOutcome>;
     check: () => Promise<{ url: string; reachable: boolean; configured: boolean }>;
   };
-  sites: {
-    enable: (origin: string) => Promise<boolean>;
-    disable: (origin: string) => Promise<void>;
-  };
 };
 
 const fail = (error: string): Result => ({ ok: false, error });
@@ -92,6 +88,8 @@ export async function handleMessage(
       return save(setSuppressed(prefs, msg.host, msg.suppressed));
     case 'setSensitivity':
       return save({ ...prefs, sensitivity: msg.level });
+    case 'setPracticeMode':
+      return save({ ...prefs, practiceMode: msg.mode });
     case 'resetLearning':
       return save({ ...prefs, scale: { ...DEFAULT_PREFS.scale } });
     case 'feedback':
@@ -107,11 +105,6 @@ export async function handleMessage(
       return { ok: true, lastSent: null };
     case 'checkProxy':
       return { ok: true, proxy: await deps.proxy.check() };
-    case 'enableSite':
-      return (await deps.sites.enable(msg.origin)) ? { ok: true } : fail('permission not granted');
-    case 'disableSite':
-      await deps.sites.disable(msg.origin);
-      return { ok: true };
 
     case 'hintRequest': {
       const p = msg.payload;
@@ -125,6 +118,7 @@ export async function handleMessage(
         pageType: p.pageType,
         contextText: p.contextText,
         mode: p.mode,
+        ...(p.problem ? { problem: p.problem } : {}),
         ...(p.reply ? { reply: p.reply } : {}),
         ...(p.previous ? { previous: p.previous } : {}),
       });

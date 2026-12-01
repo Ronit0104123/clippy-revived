@@ -19,7 +19,7 @@ describe('detector: coding', () => {
     expect(d.isStruggling(2 * MIN)).toBe(false); // one kind only, not strong enough
     d.push({ kind: 'revert' }, 2 * MIN);
     expect(d.isStruggling(2 * MIN)).toBe(true);
-    expect(d.score(2 * MIN).evidence).toContain('3 failed runs in the last 5 min');
+    expect(d.score(2 * MIN).evidence).toContain('3 failed runs in the last 15 min');
   });
 
   it('one very strong kind alone triggers (4 failed runs)', () => {
@@ -85,8 +85,8 @@ describe('detector: coding', () => {
     const d = createDetector('coding');
     for (let i = 0; i < 4; i++) d.push({ kind: 'failedRun' }, i * S);
     expect(d.isStruggling(4 * S)).toBe(true);
-    expect(d.isStruggling(6 * MIN)).toBe(false);
-    expect(d.score(6 * MIN).score).toBe(0);
+    expect(d.isStruggling(16 * MIN)).toBe(false);
+    expect(d.score(16 * MIN).score).toBe(0);
   });
 
   it('reverts count toward struggle', () => {
@@ -227,5 +227,59 @@ describe('detector: prompting', () => {
     expect(d.isStruggling(4 * S)).toBe(true);
     d.setScale(1.6); // threshold 6.4; 4 runs = 6 points
     expect(d.isStruggling(4 * S)).toBe(false);
+  });
+});
+
+describe('detector: LeetCode time budget', () => {
+  const budget = 35 * MIN; // medium, practice
+  const time = (ms: number) => ({ kind: 'timeOnTask' as const, ms, budgetMs: budget });
+
+  it('stays quiet early on even with a couple of failures', () => {
+    const d = createDetector('coding');
+    d.push(time(5 * MIN), 5 * MIN);
+    d.push({ kind: 'failedRun', error: 'Wrong Answer' }, 5 * MIN);
+    d.push({ kind: 'failedRun', error: 'Wrong Answer' }, 5 * MIN);
+    d.push({ kind: 'revert' }, 5 * MIN);
+    d.push({ kind: 'revert' }, 5 * MIN);
+    expect(d.evaluate(5 * MIN).score.score).toBeGreaterThanOrEqual(4);
+    expect(d.isStruggling(5 * MIN)).toBe(false);
+  });
+
+  it('many early failures still count', () => {
+    const d = createDetector('coding');
+    d.push(time(5 * MIN), 5 * MIN);
+    for (let i = 0; i < 3; i++) d.push({ kind: 'failedRun', error: 'Runtime Error' }, 5 * MIN);
+    expect(d.isStruggling(5 * MIN)).toBe(true);
+  });
+
+  it('time past half the budget adds evidence', () => {
+    const d = createDetector('coding');
+    d.push(time(35 * MIN), 35 * MIN);
+    const ev = d.evaluate(35 * MIN);
+    expect(ev.score.score).toBeCloseTo(2);
+    expect(ev.score.evidence).toContain('35 of 35 min on this problem');
+  });
+
+  it('over budget + one failure asks', () => {
+    const d = createDetector('coding');
+    d.push(time(40 * MIN), 40 * MIN);
+    d.push({ kind: 'failedRun' }, 40 * MIN);
+    expect(d.isStruggling(40 * MIN)).toBe(true);
+  });
+
+  it('1.5x the budget is enough on its own', () => {
+    const d = createDetector('coding');
+    d.push(time(50 * MIN), 50 * MIN);
+    expect(d.isStruggling(50 * MIN)).toBe(false);
+    d.push(time(53 * MIN), 53 * MIN);
+    expect(d.isStruggling(53 * MIN)).toBe(true);
+  });
+
+  it('the same error twice in a row is extra evidence', () => {
+    const d = createDetector('coding');
+    d.push(time(20 * MIN), 20 * MIN);
+    d.push({ kind: 'failedRun', error: 'Time Limit Exceeded' }, 20 * MIN);
+    d.push({ kind: 'failedRun', error: 'Time Limit Exceeded' }, 20 * MIN);
+    expect(d.score(20 * MIN).evidence).toContain('same error twice in a row: Time Limit Exceeded');
   });
 });

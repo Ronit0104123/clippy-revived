@@ -73,7 +73,10 @@ export class OpenAIProvider implements LLMProvider {
       // Status + OpenAI's error code only; never request or response content.
       const code = await res
         .json()
-        .then((j: { error?: { code?: string; type?: string } }) => j.error?.code ?? j.error?.type)
+        .then((j) => {
+          const e = (j as { error?: { code?: string; type?: string } }).error;
+          return e?.code ?? e?.type;
+        })
         .catch(() => undefined);
       console.error(`upstream ${res.status}${code ? ` (${code})` : ''}`);
       throw new ProviderError(`upstream error ${res.status}`, 502);

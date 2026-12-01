@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { extractContext } from './extract';
+import { buildVideoContext, extractContext, fmtClock } from './extract';
 
 const visible = (el: Element) => !el.closest('[data-offscreen]');
 
@@ -100,5 +100,45 @@ describe('extractContext: inline elements', () => {
     const doc = document.implementation.createHTMLDocument('');
     doc.body.innerHTML = '<p>return <code>target</code>.</p>';
     expect(extractContext(doc, 'article', { isVisible: () => true }).text).toBe('return target.');
+  });
+});
+
+describe('buildVideoContext', () => {
+  const base = {
+    title: 'Dynamic Programming   explained',
+    channel: 'CS Channel',
+    description: 'Links: contact me at me@x.com',
+    segment: { start: 125, end: 150 },
+    captions: [
+      { t: 10, text: 'intro stuff' },
+      { t: 118, text: 'the recurrence is' },
+      { t: 130, text: 'f(n) = f(n-1) + f(n-2)' },
+      { t: 131, text: 'f(n) = f(n-1) + f(n-2)' },
+      { t: 300, text: 'later section' },
+    ],
+  };
+
+  it('sends title, channel, the re-watched range and captions from that part only', () => {
+    const r = buildVideoContext(base);
+    expect(r.text).toBe(
+      [
+        'Title: Dynamic Programming explained',
+        'Channel: CS Channel',
+        'Keeps re-watching: 2:05–2:30',
+        'Captions from that part:',
+        '[1:58] the recurrence is',
+        '[2:10] f(n) = f(n-1) + f(n-2)',
+        'Description: Links: contact me at [email]',
+      ].join('\n'),
+    );
+    expect(r.redactions).toBe(1);
+  });
+
+  it('says when captions are off', () => {
+    expect(buildVideoContext({ ...base, captions: [] }).text).toContain('captions were off');
+  });
+
+  it('formats hours', () => {
+    expect(fmtClock(3725)).toBe('1:02:05');
   });
 });

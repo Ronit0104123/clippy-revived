@@ -8,12 +8,11 @@ import { CONTENT_MATCHES } from './src/shared/sites';
 export default defineManifest({
   manifest_version: 3,
   name: 'Clippy, Revived',
-  description: 'Notices when you are stuck and asks — lightly — if you want help.',
+  description:
+    'Notices when you are stuck on a LeetCode problem or a YouTube video and offers a hint, only if you say yes.',
   version: pkg.version,
   incognito: 'not_allowed',
   permissions: ['activeTab', 'storage', 'scripting'],
-  // Per-origin opt-in from the popup (Task 6/8). Nothing is granted at install.
-  optional_host_permissions: ['https://*/*', 'http://*/*'],
   content_security_policy: {
     extension_pages: "script-src 'self'; object-src 'self'; base-uri 'none'",
   },

@@ -20,6 +20,7 @@ export const PrefsSchema = z.object({
     .object({ coding: scale, article: scale, video: scale, generic: scale })
     .catch({ coding: 1, article: 1, video: 1, generic: 1 }),
   sensitivity: z.union([z.literal(0), z.literal(1), z.literal(2)]).catch(1),
+  practiceMode: z.enum(['practice', 'interview']).catch('practice'),
 });
 export type Prefs = z.infer<typeof PrefsSchema>;
 
@@ -38,6 +39,7 @@ export function statusFor(p: Prefs, host: string | undefined, now: number): Stat
     suppressed: host !== undefined && p.suppressedHosts.includes(host),
     scale: { ...p.scale },
     sensitivity: p.sensitivity,
+    practiceMode: p.practiceMode,
     blockedHosts: [...p.suppressedHosts],
   };
 }

@@ -105,3 +105,66 @@ export function extractContext(
     redactions,
   };
 }
+
+// ---- YouTube: send what the struggle is about, not the page (comments, feed) ----
+
+export type Caption = { t: number; text: string };
+export type VideoInfo = {
+  title: string;
+  channel: string;
+  description: string;
+  /** the part being re-watched, in seconds */
+  segment: { start: number; end: number } | null;
+  captions: Caption[];
+};
+
+const CAPTION_MARGIN_S = 15;
+const DESCRIPTION_MAX = 600;
+
+export const fmtClock = (sec: number) => {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+};
+
+export function buildVideoContext(v: VideoInfo, maxChars = DEFAULT_MAX_CHARS): Extracted {
+  const lines: string[] = [];
+  const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
+  if (v.title) lines.push(`Title: ${clean(v.title)}`);
+  if (v.channel) lines.push(`Channel: ${clean(v.channel)}`);
+  if (v.segment) {
+    lines.push(`Keeps re-watching: ${fmtClock(v.segment.start)}–${fmtClock(v.segment.end)}`);
+    const near = v.captions.filter(
+      (c) => c.t >= v.segment!.start - CAPTION_MARGIN_S && c.t <= v.segment!.end + CAPTION_MARGIN_S,
+    );
+    const seen = new Set<string>();
+    const unique = near.filter((c) => {
+      const k = clean(c.text);
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (unique.length) {
+      lines.push('Captions from that part:');
+      for (const c of unique) lines.push(`[${fmtClock(c.t)}] ${clean(c.text)}`);
+    } else {
+      lines.push('Captions: not available (captions were off).');
+    }
+  }
+  const desc = clean(v.description).slice(0, DESCRIPTION_MAX);
+  if (desc) lines.push(`Description: ${desc}`);
+
+  const text = lines.join('\n');
+  const count = (s: string) => (s.match(/\[(email|card|secret|phone|id-number)\]/g) ?? []).length;
+  const red = redact(text);
+  const redactions = count(red) - count(text);
+  const truncated = red.length > maxChars;
+  const marker = '\n…[truncated]';
+  return {
+    text: truncated ? red.slice(0, maxChars - marker.length) + marker : red,
+    truncated,
+    redactions,
+  };
+}

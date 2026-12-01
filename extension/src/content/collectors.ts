@@ -6,7 +6,7 @@ import { EDITOR_SELECTOR } from './probes';
 // detector. They read behaviour (keys pressed, scroll position, video time) and a few
 // short status strings — never page content — and nothing here leaves the tab.
 
-export type Collectors = { tick(now: number): void; stop(): void };
+export type Collectors = { tick(now: number): void; stop(): void; lastActivity(): number };
 type Emit = (s: Signal) => void;
 
 const FAIL_RE =
@@ -53,7 +53,8 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
         for (const n of r.addedNodes) {
           const text = n.textContent?.trim() ?? '';
           if (!text || text.length > 80 || Date.now() - lastResult < 1200) continue;
-          if (FAIL_RE.test(text)) emit({ kind: 'failedRun' });
+          const fail = FAIL_RE.exec(text);
+          if (fail) emit({ kind: 'failedRun', error: fail[1] });
           else if (PASS_RE.test(text)) emit({ kind: 'progress' });
           else continue;
           lastResult = Date.now();
@@ -69,29 +70,40 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
   // ---- video rewinds ----
   let video: HTMLVideoElement | null = null;
   let lastTime = 0;
+  let seekFrom: number | null = null;
+  // Browsers fire timeupdate *before* seeked, so remember where a seek started on
+  // 'seeking' and ignore timeupdates until it finishes.
   const onTime = () => {
-    if (video && !video.seeking) lastTime = video.currentTime;
+    if (video && seekFrom === null) lastTime = video.currentTime;
+  };
+  const onSeeking = () => {
+    if (seekFrom === null) seekFrom = lastTime;
   };
   const onSeek = () => {
     if (!video) return;
+    const from = seekFrom ?? lastTime;
     const to = video.currentTime;
-    if (to < lastTime - 3) emit({ kind: 'rewind', segmentStart: to, segmentEnd: lastTime });
+    if (to < from - 3) emit({ kind: 'rewind', segmentStart: to, segmentEnd: from });
     lastTime = to;
+    seekFrom = null;
   };
+  const listeners: Array<[string, () => void]> = [
+    ['timeupdate', onTime],
+    ['seeking', onSeeking],
+    ['seeked', onSeek],
+  ];
   const attachVideo = () => {
     if (pageType !== 'video' || (video && video.isConnected)) return;
-    video?.removeEventListener('timeupdate', onTime);
-    video?.removeEventListener('seeked', onSeek);
+    for (const [t, f] of listeners) video?.removeEventListener(t, f);
     video =
       [...document.querySelectorAll('video')].sort((a, b) => b.offsetWidth - a.offsetWidth)[0] ??
       null;
-    video?.addEventListener('timeupdate', onTime);
-    video?.addEventListener('seeked', onSeek);
+    for (const [t, f] of listeners) video?.addEventListener(t, f);
     lastTime = video?.currentTime ?? 0;
+    seekFrom = null;
   };
   cleanups.push(() => {
-    video?.removeEventListener('timeupdate', onTime);
-    video?.removeEventListener('seeked', onSeek);
+    for (const [t, f] of listeners) video?.removeEventListener(t, f);
   });
 
   return {
@@ -106,6 +118,7 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
     stop() {
       cleanups.forEach((f) => f());
     },
+    lastActivity: () => lastActivity,
   };
 }
 

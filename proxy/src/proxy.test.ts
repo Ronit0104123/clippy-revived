@@ -133,3 +133,39 @@ describe('default fetch binding', () => {
     }
   });
 });
+
+describe('problem context', () => {
+  it('tells the model difficulty, time and pace', () => {
+    const [, user] = buildMessages({
+      pageType: 'coding',
+      contextText: 'x',
+      mode: 'first',
+      problem: { difficulty: 'hard', minutes: 42, failedRuns: 3, practiceMode: 'interview' },
+    });
+    expect(user?.content).toContain(
+      'Hard LeetCode problem. They have worked on it for 42 min with 3 failed runs.',
+    );
+    expect(user?.content).toContain('interview pace');
+  });
+
+  it('rejects malformed problem context', async () => {
+    const res = await handler()(
+      post({
+        ...body,
+        problem: { difficulty: 'insane', minutes: 1, failedRuns: 0, practiceMode: 'practice' },
+      }),
+    );
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('page guidance', () => {
+  it('video requests get re-watching guidance', () => {
+    const [, user] = buildMessages({
+      pageType: 'video',
+      contextText: 'Keeps re-watching: 2:05–2:30',
+      mode: 'first',
+    });
+    expect(user?.content).toContain('re-watching one part of a video');
+  });
+});

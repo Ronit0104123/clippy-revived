@@ -12,12 +12,28 @@ import type { Signal } from './signals';
  *    alone is very strong (≥ strongSingle × threshold)
  *  - progress (passing run) clears the slate
  *  - idle beyond idle.awayMs counts as "away", not stuck
+ *  - time budget (coding): quiet before time.minRatio of the budget unless runs keep
+ *    failing; over time.overRatio of the budget is enough on its own
  *  - hold: must stay above threshold for holdMs before prompting
  *  - cooldown: at most one prompt per cooldownMs
  *  - scale: per-user threshold multiplier learned from yes/no feedback
  */
 
 type LevelConfig = { weightPerMin: number; cap: number; awayMs: number };
+
+/** Time-on-task scoring against a per-problem budget (e.g. LeetCode difficulty). */
+type TimeConfig = {
+  /** points start accruing past this fraction of the budget */
+  startRatio: number;
+  /** points per 1.0 of budget beyond startRatio */
+  weight: number;
+  cap: number;
+  /** before this fraction, stay quiet unless failures ≥ earlyFailures */
+  minRatio: number;
+  earlyFailures: number;
+  /** at or past this fraction, time alone is enough */
+  overRatio: number;
+};
 
 export type DetectorConfig = {
   windowMs: number;
@@ -30,7 +46,9 @@ export type DetectorConfig = {
   revert: number;
   sectionReturn: number;
   rewind: number;
+  repeatedError: number;
   idle: LevelConfig;
+  time: TimeConfig | null;
   dwell: LevelConfig;
   rewindToleranceS: number;
 };
@@ -49,7 +67,9 @@ const BASE: DetectorConfig = {
   revert: 0,
   sectionReturn: 0,
   rewind: 0,
+  repeatedError: 0,
   idle: OFF,
+  time: null,
   dwell: OFF,
   rewindToleranceS: 30,
 };
@@ -57,10 +77,13 @@ const BASE: DetectorConfig = {
 export const CONFIGS: Record<PageType, DetectorConfig> = {
   coding: {
     ...BASE,
+    windowMs: 15 * MIN, // attempts on one problem spread out more than 5 min
     minKinds: 2,
     failedRun: 1.5,
     revert: 0.5,
+    repeatedError: 1,
     idle: { weightPerMin: 1, cap: 3, awayMs: 10 * MIN },
+    time: { startRatio: 0.5, weight: 4, cap: 4, minRatio: 0.35, earlyFailures: 3, overRatio: 1.5 },
   },
   article: { ...BASE, sectionReturn: 1, dwell: { weightPerMin: 1, cap: 3, awayMs: 15 * MIN } },
   video: { ...BASE, rewind: 1 },
@@ -77,6 +100,7 @@ const MAX_EVIDENCE = 20;
 
 type Timed<S extends Signal = Signal> = { at: number; signal: S };
 type Level = { at: number; ms: number; region?: number };
+type Task = { at: number; ms: number; budgetMs: number };
 
 export type Evaluation = {
   score: StruggleScore;
@@ -111,6 +135,7 @@ export function createDetector(
   let events: Timed[] = [];
   let idle: Level | undefined;
   let dwell: Level | undefined;
+  let task: Task | undefined;
   let scale = 1;
   let aboveSince: number | undefined;
   let lastPrompt: number | undefined;
@@ -125,6 +150,10 @@ export function createDetector(
         return;
       case 'dwell':
         if (ok(signal.ms)) dwell = { at: now, ms: signal.ms, region: signal.regionIndex };
+        return;
+      case 'timeOnTask':
+        if (ok(signal.ms) && signal.budgetMs > 0)
+          task = { at: now, ms: signal.ms, budgetMs: signal.budgetMs };
         return;
       case 'edit':
         return; // activity only; collectors use it to reset idle
@@ -142,12 +171,18 @@ export function createDetector(
     if (events.length > MAX_EVENTS) events = events.slice(-MAX_EVENTS);
   }
 
-  function compute(now: number): { score: StruggleScore; parts: number[] } {
+  function compute(now: number): {
+    score: StruggleScore;
+    parts: number[];
+    failed: number;
+    ratio: number | null;
+  } {
     const live = events.filter((e) => inWindow(e.at, now));
     const of = <K extends Signal['kind']>(k: K) =>
       live.filter((e): e is Timed<Extract<Signal, { kind: K }>> => e.signal.kind === k);
     const evidence: string[] = [];
     const parts: number[] = [];
+    const windowMin = Math.round(config.windowMs / MIN);
     const add = (points: number, why: string) => {
       if (points <= 0) return;
       parts.push(points);
@@ -158,19 +193,31 @@ export function createDetector(
     if (config.failedRun && failed)
       add(
         failed * config.failedRun,
-        `${failed} failed run${failed > 1 ? 's' : ''} in the last 5 min`,
+        `${failed} failed run${failed > 1 ? 's' : ''} in the last ${windowMin} min`,
       );
+
+    if (config.repeatedError && failed >= 2) {
+      // Same error twice in a row = stuck on the same idea.
+      const errs = of('failedRun').map((e) => e.signal.error ?? '');
+      const a = errs[errs.length - 1];
+      if (a && a === errs[errs.length - 2])
+        add(config.repeatedError, `same error twice in a row: ${a}`);
+    }
 
     const reverts = of('revert').length;
     if (config.revert && reverts)
-      add(reverts * config.revert, `${reverts} revert${reverts > 1 ? 's' : ''} in the last 5 min`);
+      add(
+        reverts * config.revert,
+        `${reverts} revert${reverts > 1 ? 's' : ''} in the last ${windowMin} min`,
+      );
 
     if (config.sectionReturn) {
       const counts = new Map<number, number>();
       for (const e of of('sectionReturn'))
         counts.set(e.signal.index, (counts.get(e.signal.index) ?? 0) + 1);
       const [index, n] = [...counts].sort((a, b) => b[1] - a[1])[0] ?? [0, 0];
-      if (n) add(n * config.sectionReturn, `returned to section ${index} ${n}× in 5 min`);
+      if (n)
+        add(n * config.sectionReturn, `returned to section ${index} ${n}× in ${windowMin} min`);
     }
 
     if (config.rewind) {
@@ -191,20 +238,38 @@ export function createDetector(
     lv(idle, config.idle, (m) => `idle for ${m} min`);
     lv(dwell, config.dwell, (m) => `stayed on section ${dwell?.region} for ${m} min`);
 
+    let ratio: number | null = null;
+    if (config.time && task && inWindow(task.at, now)) {
+      ratio = task.ms / task.budgetMs;
+      const pts = Math.min(config.time.cap, (ratio - config.time.startRatio) * config.time.weight);
+      if (pts > 0)
+        add(
+          pts,
+          `${Math.floor(task.ms / MIN)} of ${Math.round(task.budgetMs / MIN)} min on this problem`,
+        );
+    }
+
     const total = parts.reduce((a, b) => a + b, 0);
     return {
       score: { pageType, score: round(total), evidence: evidence.slice(0, MAX_EVIDENCE) },
       parts,
+      failed,
+      ratio,
     };
   }
 
   function evaluate(now: number): Evaluation {
-    const { score, parts } = compute(now);
+    const { score, parts, failed, ratio } = compute(now);
     const threshold = round(config.threshold * scale);
     const strongest = Math.max(0, ...parts);
-    const struggling =
+    let struggling =
       score.score >= threshold &&
       (parts.length >= config.minKinds || strongest >= threshold * config.strongSingle);
+    if (config.time && ratio !== null) {
+      // Give people room to think before interrupting; but well past budget, ask anyway.
+      if (ratio < config.time.minRatio && failed < config.time.earlyFailures) struggling = false;
+      if (ratio >= config.time.overRatio * scale) struggling = true;
+    }
     const holdLeftMs =
       struggling && aboveSince !== undefined ? Math.max(0, config.holdMs - (now - aboveSince)) : 0;
     const cooldownLeftMs =
@@ -245,7 +310,7 @@ export function createDetector(
     },
     reset: () => {
       events = [];
-      idle = dwell = undefined;
+      idle = dwell = task = undefined;
       aboveSince = lastPrompt = undefined;
     },
     size: () => events.length,

@@ -2,7 +2,6 @@ import { isSnoozed, parsePrefs, type Prefs } from '../core/prefs';
 import { type LastSent, LastSentSchema } from '../shared/messages';
 import { checkProxy, sendToProxy } from './proxy';
 import { handleMessage, type RouterDeps, type SenderInfo } from './router';
-import { disableSite, enableSite } from './sites';
 
 const PREFS_KEY = 'prefs';
 
@@ -41,7 +40,6 @@ const deps: RouterDeps = {
   now: Date.now,
   session,
   proxy: { send: (body) => sendToProxy(body), check: () => checkProxy() },
-  sites: { enable: enableSite, disable: disableSite },
 };
 
 async function renderBadge(): Promise<void> {

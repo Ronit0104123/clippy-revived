@@ -20,6 +20,7 @@ describe('parsePrefs', () => {
       suppressedHosts: [],
       scale: { coding: 1, article: 1, video: 1, generic: 1 },
       sensitivity: 1,
+      practiceMode: 'practice',
     });
   });
 
