@@ -16,15 +16,25 @@ bigger hint, decline, snooze for 30 minutes, or never be asked again on this sit
 - `storage` — store on/off state, snooze timestamps, per-host suppression.
 - `scripting` — inject the context extractor on explicit consent.
 - **No broad host permissions.** Justification documented in README.
+- Passive detection needs a content script running _before_ any user gesture, which
+  `activeTab` cannot provide. So content scripts are declared only for a **narrow
+  static allow-list** (`leetcode.com/problems/*`, `youtube.com/watch*`, `localhost`
+  test pages). Any other site is opt-in: the user enables it from the popup, which
+  requests that one origin via `optional_host_permissions` (granted per origin, at
+  runtime, revocable).
+- Manifest sets `"incognito": "not_allowed"`; the background also rejects any message
+  whose `sender.tab.incognito` is true.
+- The proxy sends CORS headers for the extension origin, so no host permission is
+  needed for the proxy URL.
 
 ## Page types and struggle signals
 
-| Page type | Signals |
-|---|---|
+| Page type                                     | Signals                                                                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Coding problem (e.g. leetcode.com/problems/*) | Long idle with editor focused; repeated edits (keystroke bursts) with reverts; repeated failed runs (result toasts) |
-| Article / blog | Returning to the same section (re-scroll > 3 times within 5 min); long dwell on one region |
-| Video (e.g. youtube.com/watch*) | Rewinding into the same ~30s segment > 3 times |
-| Generic fallback | Long idle + scroll jitter |
+| Article / blog                                | Returning to the same section (re-scroll > 3 times within 5 min); long dwell on one region                          |
+| Video (e.g. youtube.com/watch*)               | Rewinding into the same ~30s segment > 3 times                                                                      |
+| Generic fallback                              | Long idle + scroll jitter                                                                                           |
 
 Classification: URL patterns confirmed by DOM probes (editor container, article body,
 `<video>` element). Detection is local scoring only — **no LLM call before the user

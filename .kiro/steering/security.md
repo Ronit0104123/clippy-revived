@@ -17,13 +17,17 @@ These rules are non-negotiable for every change in this repo.
   personal data.
 - Redact text matching email and common payment-card patterns before anything leaves
   the tab (see `sensitiveFilter` in extension core, Task 5).
-- Never run in incognito tabs: check `chrome.extension.isIncognito` context; the
-  service worker must refuse hint requests from incognito sessions.
+- Never run in incognito tabs: manifest `"incognito": "not_allowed"`, and the service
+  worker refuses any message whose `sender.tab?.incognito` is true
+  (`chrome.extension.inIncognitoContext` in content/popup contexts).
 
 ## Permissions & CSP
 
 - Extension permissions are exactly: `activeTab`, `storage`, `scripting`. Adding any
   other permission requires updating the README justification first.
+- Host access: static content-script `matches` only for the allow-list in
+  requirements.md; everything else via per-origin `optional_host_permissions`
+  requested from a user gesture. Never `<all_urls>` in `host_permissions`.
 - Manifest CSP: no `unsafe-eval`; no remote code; scripts bundled locally.
 
 ## Message & trust boundaries

@@ -55,19 +55,22 @@ type Signal =
 
 type StruggleScore = {
   pageType: PageType;
-  score: number;          // decays over time; threshold-gated
-  evidence: string[];     // human-readable, for the "why" display
+  score: number; // decays over time; threshold-gated
+  evidence: string[]; // human-readable, for the "why" display
 };
 
-type HintRequest = {      // content → background, only after "yes"
-  consent: true;          // literal true; absent/other = rejected
-  url: string; host: string; pageType: PageType;
-  contextText: string;    // filtered, truncated visible text
+type HintRequest = {
+  // content → background, only after "yes"
+  consent: true; // literal true; absent/other = rejected
+  host: string;
+  pageType: PageType; // host only — full URL is not sent (minimisation)
+  contextText: string; // filtered, truncated visible text
 };
 
-type HintResponse = {     // proxy → background → widget
-  questions: string[];    // 1-2 probing questions
-  steps: string[];        // 3-5 small steps
+type HintResponse = {
+  // proxy → background → widget
+  questions: string[]; // 1-2 probing questions
+  steps: string[]; // 3-5 small steps
 };
 ```
 
@@ -93,3 +96,10 @@ type HintResponse = {     // proxy → background → widget
 - Text-only context in v1 (screenshots deferred for token cost).
 - Shadow DOM for the widget to avoid page CSS/JS interference.
 - Snooze/suppression state in `chrome.storage.session` / `.local`.
+- Content scripts are statically matched only on an allow-list (LeetCode problems,
+  YouTube watch, localhost); other origins are opt-in via `optional_host_permissions`
+  - `chrome.scripting.registerContentScripts` (wired in Task 6/8).
+- Incognito: manifest `"incognito": "not_allowed"` plus a `sender.tab.incognito`
+  check in the message router (defence in depth).
+- Message schemas live in one module (`extension/src/shared/messages.ts`) as a zod
+  discriminated union on `type`; both ends parse with the same schema.

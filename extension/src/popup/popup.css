@@ -1,0 +1,30 @@
+body {
+  font:
+    14px/1.4 system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  margin: 0;
+  padding: 12px 16px;
+  width: 260px;
+}
+h1 {
+  font-size: 15px;
+  margin: 0 0 10px;
+}
+.toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+#status {
+  color: #555;
+  margin: 10px 0 0;
+}
+#status[data-state='on'] {
+  color: #2e7d32;
+}
+#status[data-state='error'] {
+  color: #b00020;
+}
