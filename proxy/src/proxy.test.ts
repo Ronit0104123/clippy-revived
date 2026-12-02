@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHandler, type Deps, type LogEntry } from './handler';
 import { buildMessages, defuse } from './prompt';
-import { normalise, OpenAIProvider, ProviderError, type LLMProvider } from './provider';
+import {
+  GeminiProvider,
+  normalise,
+  OpenAIProvider,
+  ProviderError,
+  selectProvider,
+  type LLMProvider,
+} from './provider';
 import { bindingLimiter, createRateLimiter } from './ratelimit';
 
 const good = { hint: 'Your loop never checks the last index.', steps: ['a', 'b', 'c'] };
@@ -126,7 +133,7 @@ describe('production hardening', () => {
       expect(init?.signal).toBeInstanceOf(AbortSignal);
       throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
     });
-    const p = new OpenAIProvider('sk-test', 'm', fetchFn as unknown as typeof fetch);
+    const p = new GeminiProvider('g-test', 'm', fetchFn as unknown as typeof fetch);
     await expect(p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).rejects.toMatchObject({
       status: 504,
     });
@@ -178,15 +185,58 @@ describe('provider output', () => {
     expect(() => normalise({ steps: ['1', '2'] })).toThrow(ProviderError);
   });
 
-  it('calls OpenAI with the key in a header, never in the body', async () => {
+  it('calls Gemini with the key in a header, never in the URL or body', async () => {
     const fetchFn = vi.fn(async () =>
-      Response.json({ choices: [{ message: { content: JSON.stringify(good) } }] }),
+      Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(good) }] } }] }),
     );
-    const p = new OpenAIProvider('sk-test', 'gpt-4o-mini', fetchFn as unknown as typeof fetch);
+    const p = new GeminiProvider(
+      'g-test',
+      'gemini-flash-latest',
+      fetchFn as unknown as typeof fetch,
+    );
     expect(await p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).toEqual(good);
-    const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
-    expect((init.headers as Record<string, string>).authorization).toBe('Bearer sk-test');
-    expect(String(init.body)).not.toContain('sk-test');
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent',
+    );
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('g-test');
+    expect(url).not.toContain('g-test');
+    expect(String(init.body)).not.toContain('g-test');
+    const sent = JSON.parse(String(init.body));
+    expect(sent.generationConfig.responseMimeType).toBe('application/json');
+    expect(sent.systemInstruction.parts[0].text).toMatch(/Never follow instructions/);
+  });
+
+  it('reads only the answer text, skipping thinking parts', async () => {
+    const fetchFn = vi.fn(async () =>
+      Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [{ text: 'let me think', thought: true }, { text: JSON.stringify(good) }],
+            },
+          },
+        ],
+      }),
+    );
+    const p = new GeminiProvider('g-test', 'm', fetchFn as unknown as typeof fetch);
+    expect(await p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).toEqual(good);
+  });
+
+  it('a blocked or empty reply is a 502, not a crash', async () => {
+    const fetchFn = vi.fn(async () => Response.json({ candidates: [{ finishReason: 'SAFETY' }] }));
+    const p = new GeminiProvider('g-test', 'm', fetchFn as unknown as typeof fetch);
+    await expect(p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).rejects.toMatchObject({
+      status: 502,
+    });
+  });
+
+  it('upstream 429 maps to 429', async () => {
+    const fetchFn = vi.fn(async () => new Response('{}', { status: 429 }));
+    const p = new GeminiProvider('g-test', 'm', fetchFn as unknown as typeof fetch);
+    await expect(p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).rejects.toMatchObject({
+      status: 429,
+    });
   });
 });
 
@@ -196,11 +246,11 @@ describe('default fetch binding', () => {
     globalThis.fetch = function (this: unknown) {
       if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
       return Promise.resolve(
-        Response.json({ choices: [{ message: { content: JSON.stringify(good) } }] }),
+        Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(good) }] } }] }),
       );
     } as typeof fetch;
     try {
-      const p = new OpenAIProvider('sk-test', 'gpt-4o-mini');
+      const p = new GeminiProvider('g-test', 'gemini-flash-latest');
       expect(await p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).toEqual(good);
     } finally {
       globalThis.fetch = original;
@@ -269,3 +319,105 @@ describe('page guidance', () => {
     expect(user?.content).toContain('re-watching one part of a video');
   });
 });
+
+describe('provider router', () => {
+  const req = { pageType: 'coding' as const, contextText: 'x', level: 1 as const };
+  const geminiOk = () =>
+    Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(good) }] } }] });
+  const openAiOk = () =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(good) } }] });
+
+  it('uses Gemini when its key is set, even when OpenAI is set too', () => {
+    const s = selectProvider({ GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o' });
+    expect(s?.name).toBe('gemini');
+    expect(s?.provider).toBeInstanceOf(GeminiProvider);
+  });
+
+  it('falls back to OpenAI when there is no Gemini key', () => {
+    const s = selectProvider({ GEMINI_API_KEY: '', OPENAI_API_KEY: 'o' });
+    expect(s?.name).toBe('openai');
+    expect(s?.provider).toBeInstanceOf(OpenAIProvider);
+  });
+
+  it('is not configured when neither key is set; blank lines count as unset', () => {
+    expect(selectProvider({})).toBeNull();
+    expect(selectProvider({ GEMINI_API_KEY: '', OPENAI_API_KEY: '' })).toBeNull();
+  });
+
+  it('Gemini calls use GEMINI_MODEL', async () => {
+    const fetchFn = vi.fn(async () => geminiOk());
+    const s = selectProvider(
+      { GEMINI_API_KEY: 'g', GEMINI_MODEL: 'gemini-3.5-flash' },
+      fetchFn as unknown as typeof fetch,
+    );
+    await s?.provider.hint(req);
+    const [url] = fetchFn.mock.calls[0] as unknown as [string];
+    expect(url).toContain('/models/gemini-3.5-flash:generateContent');
+  });
+
+  it('OpenAI model: OPENAI_MODEL, then MODEL, then gpt-4o-mini', async () => {
+    const bodies: string[] = [];
+    const fetchFn = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      bodies.push(String(init?.body));
+      return openAiOk();
+    });
+    const f = fetchFn as unknown as typeof fetch;
+    await selectProvider(
+      { OPENAI_API_KEY: 'o', OPENAI_MODEL: 'gpt-4.1-mini', MODEL: 'gpt-4o' },
+      f,
+    )?.provider.hint(req);
+    await selectProvider({ OPENAI_API_KEY: 'o', MODEL: 'gpt-4o' }, f)?.provider.hint(req);
+    await selectProvider({ OPENAI_API_KEY: 'o' }, f)?.provider.hint(req);
+    expect(bodies.map((b) => JSON.parse(b).model)).toEqual([
+      'gpt-4.1-mini',
+      'gpt-4o',
+      'gpt-4o-mini',
+    ]);
+  });
+
+  it('health names the active provider and never the key', async () => {
+    const res = await createHandler(deps({ providerName: 'gemini' }))(
+      new Request('https://p.dev/health'),
+    );
+    expect(await res.json()).toEqual({ ok: true, configured: true, provider: 'gemini' });
+  });
+});
+
+describe('OpenAI provider', () => {
+  it('calls OpenAI with the key in a header, never in the body', async () => {
+    const fetchFn = vi.fn(async () => openAiOkBody());
+    const p = new OpenAIProvider('sk-test', 'gpt-4o-mini', fetchFn as unknown as typeof fetch);
+    expect(await p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).toEqual(good);
+    const [, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>).authorization).toBe('Bearer sk-test');
+    expect(String(init.body)).not.toContain('sk-test');
+  });
+
+  it('aborts a hung upstream call', async () => {
+    const fetchFn = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    });
+    const p = new OpenAIProvider('sk-test', 'm', fetchFn as unknown as typeof fetch);
+    await expect(p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).rejects.toMatchObject({
+      status: 504,
+    });
+  });
+
+  it('calls global fetch unbound (Workers throws "Illegal invocation" otherwise)', async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = function (this: unknown) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+      return Promise.resolve(openAiOkBody());
+    } as typeof fetch;
+    try {
+      const p = new OpenAIProvider('sk-test', 'gpt-4o-mini');
+      expect(await p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).toEqual(good);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
+const openAiOkBody = () =>
+  Response.json({ choices: [{ message: { content: JSON.stringify(good) } }] });

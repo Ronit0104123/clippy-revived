@@ -1,9 +1,17 @@
 import { createHandler, type LogEntry } from './handler';
-import { OpenAIProvider } from './provider';
+import { selectProvider } from './provider';
 import { bindingLimiter, createRateLimiter, type RateLimitBinding } from './ratelimit';
 
 export interface Env {
+  /** Google AI Studio key. Worker secret in production, proxy/.dev.vars locally. */
+  GEMINI_API_KEY?: string;
+  /** Optional model id, e.g. a pinned version from ai.google.dev/gemini-api/docs/models. */
+  GEMINI_MODEL?: string;
+  /** OpenAI key, used only when GEMINI_API_KEY is not set. */
   OPENAI_API_KEY?: string;
+  /** OpenAI model id. */
+  OPENAI_MODEL?: string;
+  /** Older name for OPENAI_MODEL, still read so existing .dev.vars files keep working. */
   MODEL?: string;
   /** Comma-separated Chrome extension IDs allowed to call /hint. */
   ALLOWED_EXTENSION_IDS?: string;
@@ -16,11 +24,11 @@ const log = (e: LogEntry) => console.log(JSON.stringify(e));
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const provider = env.OPENAI_API_KEY
-      ? new OpenAIProvider(env.OPENAI_API_KEY, env.MODEL || 'gpt-4o-mini')
-      : null;
+    // Router: Gemini if its key is set, else OpenAI if its key is set, else not configured.
+    const selected = selectProvider(env);
     return createHandler({
-      provider,
+      provider: selected?.provider ?? null,
+      providerName: selected?.name,
       now: Date.now,
       limiter: env.RATE_LIMITER ? bindingLimiter(env.RATE_LIMITER) : fallbackLimiter,
       allowedExtensionIds: (env.ALLOWED_EXTENSION_IDS ?? '')

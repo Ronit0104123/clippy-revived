@@ -1,4 +1,4 @@
-import { ProviderError, type LLMProvider } from './provider';
+import { ProviderError, type LLMProvider, type ProviderName } from './provider';
 import { ProxyRequestSchema } from './schema';
 import type { Limiter } from './ratelimit';
 
@@ -6,6 +6,8 @@ export const MAX_BODY_BYTES = 16_000;
 
 export type Deps = {
   provider: LLMProvider | null;
+  /** Which vendor the router picked. /health shows the name only, never the key. */
+  providerName?: ProviderName;
   now: () => number;
   /** Per-IP limiter (the Workers binding in production). */
   limiter: Limiter;
@@ -80,7 +82,11 @@ export function createHandler(deps: Deps) {
         headers: corsHeaders(origin, deps.allowedExtensionIds),
       });
     if (req.method === 'GET' && url.pathname === '/health')
-      return json(200, { ok: true, configured: deps.provider !== null });
+      return json(200, {
+        ok: true,
+        configured: deps.provider !== null,
+        ...(deps.providerName ? { provider: deps.providerName } : {}),
+      });
     if (req.method !== 'POST' || url.pathname !== '/hint') return json(404, { error: 'not_found' });
 
     // Not a security boundary on its own (origins can be forged outside a browser),

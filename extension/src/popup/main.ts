@@ -1,4 +1,4 @@
-import { TabStateSchema } from '../shared/messages';
+import { AskNowResultSchema, type AskNowResult, TabStateSchema } from '../shared/messages';
 import { send } from '../shared/send';
 import { adoptCss } from '../ui/dom';
 import { mountPopup, type PopupApi } from './app';
@@ -19,6 +19,16 @@ const api: PopupApi = {
       return parsed.success ? parsed.data : null;
     } catch {
       return null; // no content script in that tab
+    }
+  },
+  async askNow(tabId): Promise<AskNowResult> {
+    try {
+      const reply: unknown = await chrome.tabs.sendMessage(tabId, { type: 'askNow' });
+      const parsed = AskNowResultSchema.safeParse(reply);
+      return parsed.success ? parsed.data : { ok: false, reason: 'no_page' };
+    } catch {
+      // No content script in that tab, e.g. it was open before the extension was installed.
+      return { ok: false, reason: 'no_page' };
     }
   },
   reloadTab: (tabId) => chrome.tabs.reload(tabId),

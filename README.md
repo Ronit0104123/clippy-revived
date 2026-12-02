@@ -49,7 +49,7 @@ npm run lint
 ### 1. Run the hint proxy locally
 
 ```bash
-cp proxy/.dev.vars.example proxy/.dev.vars   # then put your OpenAI key in it
+cp proxy/.dev.vars.example proxy/.dev.vars   # then put your Gemini key (GEMINI_API_KEY) in it
 npm run dev -w @clippy/proxy                 # http://localhost:8787
 ```
 
@@ -85,7 +85,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and 
 | `extension/src/content`    | Signal collectors, on-page helper card, debug overlay                  |
 | `extension/src/background` | Validated message router, proxy client, per-site opt-in                |
 | `extension/src/popup`      | Popup UI (Home, What was sent, Settings)                               |
-| `proxy/`                   | Cloudflare Worker: validation, rate limit, prompt, OpenAI adapter      |
+| `proxy/`                   | Cloudflare Worker: validation, rate limit, prompt, Gemini adapter      |
 
 ## Permissions justification
 
@@ -106,7 +106,7 @@ is disabled in the manifest.
   entirely local. You can turn a site off at any time in the popup.
 - **After that, when you're stuck:** the visible page text and, on coding pages, the code in the
   editor (redacted, capped at 3,500 characters) are sent to the rate-limited proxy,
-  which forwards them to gpt-4o-mini. The proxy logs no content.
+  which forwards them to Gemini (or to OpenAI when no Gemini key is set). The proxy logs no content.
 - **You can audit it:** the opt-in card shows the exact text, and the popup's
   _What was sent_ tab keeps the last request until the browser closes.
 - **On YouTube** only the video title, channel, the time range you keep re-watching,

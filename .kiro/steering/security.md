@@ -39,6 +39,8 @@ These rules are non-negotiable for every change in this repo.
 
 ## Secrets
 
-- API keys live only in Cloudflare Worker secrets (`OPENAI_API_KEY`, `MODEL`) or a
-  local `.env`/`.dev.vars` (gitignored). Never in source, commits, or logs.
+- API keys live only in Cloudflare Worker secrets (`GEMINI_API_KEY`, optional
+  `GEMINI_MODEL`, and `OPENAI_API_KEY` as the fallback) or a local `.env`/`.dev.vars`
+  (gitignored). The key goes in the
+  `x-goog-api-key` header, never in a URL, body or log. Never in source, commits, or logs.
 - `.kiro/` is always committed; `.env` never is.
