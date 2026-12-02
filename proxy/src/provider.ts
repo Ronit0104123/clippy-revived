@@ -1,4 +1,10 @@
-import { HintResponseSchema, type HintResponse, type ProxyRequest } from './schema';
+import {
+  codeAllowedInReply,
+  HintResponseSchema,
+  MAX_RESPONSE_CODE_CHARS,
+  type HintResponse,
+  type ProxyRequest,
+} from './schema';
 import { buildMessages } from './prompt';
 
 // The one place that knows about the LLM vendor. Swap provider = new class here.
@@ -32,12 +38,37 @@ const RESPONSE_SCHEMA = {
   },
 };
 
+/** The `code` field is only offered to the model when code mode is on. */
+export function geminiSchema(codeMode: boolean) {
+  return codeMode
+    ? {
+        ...RESPONSE_SCHEMA,
+        properties: { ...RESPONSE_SCHEMA.properties, code: { type: 'STRING' } },
+      }
+    : RESPONSE_SCHEMA;
+}
+
 type GeminiResponse = {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
 };
 
-/** Trim the model's output into our shape before strict validation. */
-export function normalise(raw: unknown): HintResponse {
+/** Models often wrap code in a markdown fence even when told not to. */
+function cleanCode(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const code = v
+    .replace(/^\s*```[\w+#-]*[ \t]*\n/, '')
+    .replace(/\n```\s*$/, '')
+    .replace(/^\s*\n/, '')
+    .trimEnd();
+  // A cut-off block is worse than none: drop it rather than slice it.
+  return code && code.length <= MAX_RESPONSE_CODE_CHARS ? code : undefined;
+}
+
+/**
+ * Trim the model's output into our shape before strict validation. `code` is kept only when
+ * code mode is on for this request: the model is not trusted to leave it out.
+ */
+export function normalise(raw: unknown, allowCode = false): HintResponse {
   const obj = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
   const clean = (v: unknown, max: number) =>
     (Array.isArray(v) ? v : [])
@@ -48,6 +79,7 @@ export function normalise(raw: unknown): HintResponse {
   const parsed = HintResponseSchema.safeParse({
     hint: typeof obj.hint === 'string' ? obj.hint.trim().slice(0, 600) : '',
     steps: clean(obj.steps, 4),
+    ...(allowCode && cleanCode(obj.code) ? { code: cleanCode(obj.code) } : {}),
   });
   if (!parsed.success) throw new ProviderError('model returned an unusable shape', 502);
   return parsed.data;
@@ -75,9 +107,9 @@ export class GeminiProvider implements LLMProvider {
           generationConfig: {
             temperature: 0.4,
             // Headroom: a thinking model's reasoning tokens count against this limit too.
-            maxOutputTokens: 2048,
+            maxOutputTokens: codeAllowedInReply(req) ? 4096 : 2048,
             responseMimeType: 'application/json',
-            responseSchema: RESPONSE_SCHEMA,
+            responseSchema: geminiSchema(codeAllowedInReply(req)),
           },
         }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
@@ -108,7 +140,7 @@ export class GeminiProvider implements LLMProvider {
       .join('');
     if (!text) throw new ProviderError('empty model response', 502);
     try {
-      return normalise(JSON.parse(text));
+      return normalise(JSON.parse(text), codeAllowedInReply(req));
     } catch (e) {
       if (e instanceof ProviderError) throw e;
       throw new ProviderError('model returned invalid JSON', 502);
@@ -129,6 +161,17 @@ const OPENAI_SCHEMA = {
   },
 };
 
+/** Strict mode wants every property required, so `code` is required-but-nullable when offered. */
+export function openAISchema(codeMode: boolean) {
+  return codeMode
+    ? {
+        ...OPENAI_SCHEMA,
+        required: ['hint', 'steps', 'code'],
+        properties: { ...OPENAI_SCHEMA.properties, code: { type: ['string', 'null'] } },
+      }
+    : OPENAI_SCHEMA;
+}
+
 export class OpenAIProvider implements LLMProvider {
   constructor(
     private readonly apiKey: string,
@@ -147,10 +190,14 @@ export class OpenAIProvider implements LLMProvider {
           model: this.model,
           messages: buildMessages(req),
           temperature: 0.4,
-          max_tokens: 500,
+          max_tokens: codeAllowedInReply(req) ? 1800 : 500,
           response_format: {
             type: 'json_schema',
-            json_schema: { name: 'hint', strict: true, schema: OPENAI_SCHEMA },
+            json_schema: {
+              name: 'hint',
+              strict: true,
+              schema: openAISchema(codeAllowedInReply(req)),
+            },
           },
         }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
@@ -180,7 +227,7 @@ export class OpenAIProvider implements LLMProvider {
     const content = body.choices?.[0]?.message?.content;
     if (!content) throw new ProviderError('empty model response', 502);
     try {
-      return normalise(JSON.parse(content));
+      return normalise(JSON.parse(content), codeAllowedInReply(req));
     } catch (e) {
       if (e instanceof ProviderError) throw e;
       throw new ProviderError('model returned invalid JSON', 502);

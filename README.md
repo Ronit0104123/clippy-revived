@@ -29,8 +29,14 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
    away. Your code is sent with line numbers, next to your latest failing test, so the hint
    can say "line 7" and why. It also knows the time spent and the number of failed runs.
 4. **A hint ladder.** _Nudge_ points at what's wrong without naming the technique.
-   _Approach_ names it. _Walkthrough_ outlines the algorithm, but never the final code.
+   _Approach_ names it. _Walkthrough_ outlines the algorithm, but never the final code
+   unless you turn on code mode (see below).
    **Too early**, **Not helpful** and **Snooze** tune how often it steps in.
+5. **Code mode (off by default).** If you'd rather be given the answer, turn on
+   _Settings → Code mode → Let Clippy write the solution_ in the popup. Nudge and Approach stay
+   hints. The Walkthrough (level 3) then also includes the corrected code (or a complete
+   solution if you have none) in a code block with a **Copy** button. It skips the learning
+   step, so it is your call. Only the popup can change it; a page can't.
 
 ## Kiro features used
 
@@ -112,7 +118,8 @@ is disabled in the manifest.
   when no Gemini key is set). On coding pages two more pieces go with it, each in its own
   field: the code in your editor, redacted, with line numbers and the editor's language
   (capped at 6,000 characters), and your latest failing test result: input, output,
-  expected and error (capped at 1,500 characters). The proxy logs no content.
+  expected and error (capped at 1,500 characters). The request also says whether code
+  mode is on. The proxy logs no content.
 - **You can audit it:** the opt-in card shows the exact text, and the popup's
   _What was sent_ tab keeps the last request until the browser closes.
 - **On YouTube** only the video title, channel, the time range you keep re-watching,
@@ -120,7 +127,10 @@ is disabled in the manifest.
   never comments or recommendations. Captions are kept in memory only.
 - **Never sent:** password, payment, email, and other sensitive fields; the full URL
   (only the host); incognito tabs are excluded entirely.
-- **Control:** global on/off, snooze 30 min, and per-site "don't ask again".
+- **Code mode:** off unless you turn it on. When on, a level 3 reply can contain code. Your
+  code is redacted exactly as before; the only change is what the model may write back, and
+  the proxy drops any code it returns while the mode is off.
+- **Control:** global on/off, snooze 30 min, per-site "don't ask again", and code mode.
 
 ## Libraries used (all open source)
 

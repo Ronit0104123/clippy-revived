@@ -173,6 +173,7 @@ describe('what leaves the browser', () => {
     await w.stuck();
     const wire = JSON.parse(w.box.wire[0]!.body) as Record<string, unknown>;
     expect(Object.keys(wire).sort()).toEqual([
+      'allowCode',
       'code',
       'contextText',
       'level',
@@ -201,6 +202,66 @@ describe('what leaves the browser', () => {
       for (const part of [text, code, runResult]) expect(part).not.toContain(leaked);
     // The popup's "What was sent" holds the exact same bytes.
     expect(w.box.lastSent?.body).toBe(w.box.wire[0]!.body);
+  });
+});
+
+describe('code mode, end to end', () => {
+  const SOLUTION = 'function twoSum(nums, target) {\n  const seen = new Map();\n  return [];\n}';
+  // A model that offers code at every level, whatever it was asked.
+  const eager = async (req: ProxyRequest) => ({
+    hint: `Level ${req.level}: store what you have seen.`,
+    steps: ['Trace nums = [3, 3]', 'Print i on each pass'],
+    code: SOLUTION,
+  });
+  const climb = async (w: ReturnType<typeof world>) => {
+    await w.stuck();
+    click(w.root, 'Show the approach');
+    await vi.waitFor(() => expect(hintText(w.root)).toContain('Level 2'));
+    click(w.root, 'Walk me through it');
+    await vi.waitFor(() => expect(hintText(w.root)).toContain('Level 3'));
+  };
+  const codeBlock = (w: ReturnType<typeof world>) =>
+    w.root.querySelector('[data-testid="code"] pre > code')?.textContent;
+
+  it('off (the default): the proxy sends allowCode false and a model that returns code is ignored', async () => {
+    const w = world({ prefs: { autoHosts: ['leetcode.com'] }, llm: eager });
+    await climb(w);
+    expect(w.box.llmCalls.map((c) => c.allowCode)).toEqual([false, false, false]);
+    expect(codeBlock(w)).toBeUndefined();
+    expect(w.root.textContent).not.toContain('seen = new Map');
+  });
+
+  it('on: levels 1 and 2 stay hints, and level 3 shows a code block', async () => {
+    const w = world({ prefs: { autoHosts: ['leetcode.com'], allowCode: true }, llm: eager });
+    await w.stuck();
+    expect(codeBlock(w)).toBeUndefined(); // level 1
+    click(w.root, 'Show the approach');
+    await vi.waitFor(() => expect(hintText(w.root)).toContain('Level 2'));
+    expect(codeBlock(w)).toBeUndefined(); // level 2
+    click(w.root, 'Walk me through it');
+    await vi.waitFor(() => expect(hintText(w.root)).toContain('Level 3'));
+    expect(codeBlock(w)).toBe(SOLUTION);
+    expect(w.box.llmCalls.map((c) => c.allowCode)).toEqual([true, true, true]);
+    expect(JSON.parse(w.box.lastSent?.body ?? '').allowCode).toBe(true);
+  });
+
+  it('a page script cannot turn it on for itself', async () => {
+    const w = world({ prefs: { autoHosts: ['leetcode.com'] }, llm: eager });
+    const forged = await w.bg({
+      type: 'hintRequest',
+      payload: {
+        host: 'leetcode.com',
+        pageType: 'coding',
+        contextText: 'x',
+        level: 3,
+        allowCode: true,
+      },
+    } as unknown as Message);
+    expect(forged).toEqual({ ok: false, error: 'invalid message' });
+    expect(w.box.llmCalls).toHaveLength(0);
+    const spoofed = await w.bg({ type: 'setAllowCode', allowed: true }, TAB);
+    expect(spoofed).toEqual({ ok: false, error: 'sender not allowed' });
+    expect(w.box.prefs.allowCode).toBe(false);
   });
 });
 

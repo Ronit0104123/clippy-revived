@@ -616,6 +616,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       code: str('code'),
       language: str('language'),
       runResult: str('runResult'),
+      allowCode: parsed.allowCode === true,
     };
     return panel('sent', [
       el('div', { class: 'card' }, [
@@ -734,6 +735,34 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         ],
         'practice-label',
       ),
+      section('code', 'Code mode', [
+        el('div', { class: 'item flat' }, [
+          el('div', { class: 'item-text' }, [
+            el('label', {
+              class: 'title',
+              text: 'Let Clippy write the solution',
+              attrs: { for: 'allow-code' },
+            }),
+            el('p', {
+              class: 'host',
+              text: 'Skips the learning step: a level 3 hint includes the full code.',
+            }),
+          ]),
+          toggle({
+            id: 'allow-code',
+            label: 'Let Clippy write the solution',
+            checked: s.allowCode,
+            small: true,
+            onChange: (v) => void act({ type: 'setAllowCode', allowed: v }),
+          }),
+        ]),
+        el('p', {
+          class: 'hint',
+          text: s.allowCode
+            ? 'On. Your code is still redacted before it is sent, and levels 1 and 2 stay hints.'
+            : 'Off. Hints point the way and never include the solution.',
+        }),
+      ]),
       section(
         'sliders',
         'How often Clippy offers help',

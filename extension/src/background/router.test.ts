@@ -142,6 +142,7 @@ describe('hint flow', () => {
     expect(box.lastSent?.body).toBe(box.sentBodies[0]);
     expect(JSON.parse(box.sentBodies[0] ?? '')).toEqual({
       pageType: 'coding',
+      allowCode: false,
       contextText: 'Two Sum',
       level: 1,
     });
@@ -156,7 +157,13 @@ describe('hint flow', () => {
     };
     await handleMessage(hintMsg(extra), content, d);
     const wire = JSON.parse(box.sentBodies[0] ?? '');
-    expect(wire).toEqual({ pageType: 'coding', contextText: 'Two Sum', level: 1, ...extra });
+    expect(wire).toEqual({
+      pageType: 'coding',
+      allowCode: false,
+      contextText: 'Two Sum',
+      level: 1,
+      ...extra,
+    });
     expect(JSON.parse(box.lastSent?.body ?? '')).toEqual(wire);
   });
 
@@ -175,6 +182,61 @@ describe('hint flow', () => {
         error: 'invalid message',
       });
     expect(box.sentBodies).toHaveLength(1);
+  });
+
+  describe('code mode', () => {
+    const sent = (box: { sentBodies: string[] }) => JSON.parse(box.sentBodies[0] ?? '');
+
+    it('only the popup can change it', async () => {
+      const { d, box } = deps();
+      const asContent = await handleMessage({ type: 'setAllowCode', allowed: true }, content, d);
+      expect(asContent).toEqual({ ok: false, error: 'sender not allowed' });
+      expect(box.prefs.allowCode).toBe(false);
+
+      const r = await handleMessage({ type: 'setAllowCode', allowed: true }, popup, d);
+      expect(r.ok && r.status?.allowCode).toBe(true);
+      expect(box.prefs.allowCode).toBe(true);
+      await handleMessage({ type: 'setAllowCode', allowed: false }, popup, d);
+      expect(box.prefs.allowCode).toBe(false);
+    });
+
+    it('is attached by the background from stored settings, and shown in "what was sent"', async () => {
+      const { d, box } = deps({ allowCode: true });
+      await handleMessage(hintMsg(), content, d);
+      expect(sent(box).allowCode).toBe(true);
+      expect(JSON.parse(box.lastSent?.body ?? '').allowCode).toBe(true);
+    });
+
+    it('is off in the request while the setting is off', async () => {
+      const { d, box } = deps({ allowCode: false });
+      await handleMessage(hintMsg(), content, d);
+      expect(sent(box).allowCode).toBe(false);
+    });
+
+    it('a page cannot supply it: the whole request is refused', async () => {
+      for (const stored of [false, true])
+        for (const claimed of [true, false, 'true']) {
+          const { d, box } = deps({ allowCode: stored });
+          const r = await handleMessage(hintMsg({ allowCode: claimed }), content, d);
+          expect(r).toEqual({ ok: false, error: 'invalid message' });
+          expect(box.sentBodies).toHaveLength(0);
+        }
+    });
+
+    it('only applies to coding pages', async () => {
+      const { d, box } = deps({ allowCode: true });
+      await handleMessage(hintMsg({ pageType: 'video' }), content, d);
+      expect(sent(box).allowCode).toBe(false);
+    });
+
+    it('passes a reply with code through to the content script', async () => {
+      const withCode = { ...HINT, code: 'return [0, 1]' };
+      const { d } = deps({ allowCode: true }, { ok: true, hint: withCode });
+      expect(await handleMessage(hintMsg({ level: 3 }), content, d)).toEqual({
+        ok: true,
+        hint: withCode,
+      });
+    });
   });
 
   it('rejects a payload that claims a different host', async () => {

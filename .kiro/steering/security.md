@@ -37,6 +37,17 @@ These rules are non-negotiable for every change in this repo.
 - All page text is untrusted: wrap in a delimited block, instruct the model to treat
   it as data, and schema-validate the LLM response. LLM output is never executed.
 
+## Code mode (full solutions)
+
+- `allowCode` is stored in prefs, **off by default**, and changed only by the popup's
+  `setAllowCode` message (not content scripts, not pages).
+- The background reads it from storage and adds it to the proxy request. `HintRequestSchema`
+  has no such field, so a page-supplied value is rejected, never merged.
+- The proxy never trusts the model to follow the prompt: it drops `code` from any reply unless
+  the request has `allowCode` on a coding page at level 3.
+- Code in a reply is rendered with `textContent` inside `<pre><code>`, never as HTML, and is
+  never logged.
+
 ## Secrets
 
 - API keys live only in Cloudflare Worker secrets (`GEMINI_API_KEY`, optional

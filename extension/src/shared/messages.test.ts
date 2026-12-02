@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   HintRequestSchema,
+  MAX_RESPONSE_CODE_CHARS,
   HintResponseSchema,
   MAX_CODE_CHARS,
   MAX_CONTEXT_CHARS,
@@ -26,6 +27,7 @@ describe('MessageSchema', () => {
     { type: 'hintRequest', payload: validHint },
     { type: 'feedback', action: 'snooze', pageType: 'coding' },
     { type: 'setSuppressed', host: 'a.com', suppressed: true },
+    { type: 'setAllowCode', allowed: true },
   ])('accepts $type', (msg) => {
     expect(MessageSchema.safeParse(msg).success).toBe(true);
   });
@@ -103,6 +105,21 @@ describe('HintRequestSchema', () => {
     expect(HintRequestSchema.safeParse({ ...validHint, pageType: 'video' }).success).toBe(true);
   });
 
+  it('has no allowCode field: a page cannot ask for code mode', () => {
+    for (const v of [true, false, 'true'])
+      expect(HintRequestSchema.safeParse({ ...validHint, allowCode: v }).success).toBe(false);
+    expect(
+      MessageSchema.safeParse({ type: 'hintRequest', payload: { ...validHint, allowCode: true } })
+        .success,
+    ).toBe(false);
+  });
+
+  it('setAllowCode needs a real boolean', () => {
+    for (const allowed of ['true', 1, undefined])
+      expect(MessageSchema.safeParse({ type: 'setAllowCode', allowed }).success).toBe(false);
+    expect(MessageSchema.safeParse({ type: 'setAllowCode' }).success).toBe(false);
+  });
+
   it('rejects empty context', () => {
     expect(HintRequestSchema.safeParse({ ...validHint, contextText: '' }).success).toBe(false);
   });
@@ -110,6 +127,17 @@ describe('HintRequestSchema', () => {
 
 describe('HintResponseSchema', () => {
   const hint = 'Your loop skips the last index.';
+  it('accepts an optional code block up to its cap', () => {
+    const ok = { hint, steps: ['a', 'b'], code: 'x'.repeat(MAX_RESPONSE_CODE_CHARS) };
+    expect(HintResponseSchema.safeParse(ok).success).toBe(true);
+    expect(
+      HintResponseSchema.safeParse({ ...ok, code: 'x'.repeat(MAX_RESPONSE_CODE_CHARS + 1) })
+        .success,
+    ).toBe(false);
+    expect(HintResponseSchema.safeParse({ ...ok, code: '' }).success).toBe(false);
+    expect(HintResponseSchema.safeParse({ ...ok, code: 42 }).success).toBe(false);
+  });
+
   it('accepts a hint and 2-4 steps', () => {
     expect(HintResponseSchema.safeParse({ hint, steps: ['a', 'b'] }).success).toBe(true);
   });

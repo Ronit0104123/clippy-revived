@@ -47,6 +47,9 @@ function fake(overrides: Partial<PopupApi> = {}) {
         case 'setEnabled':
           prefs = { ...prefs, enabled: m.enabled };
           break;
+        case 'setAllowCode':
+          prefs = { ...prefs, allowCode: m.allowed };
+          break;
         case 'getLastSent':
           return { ok: true, lastSent: sent };
         case 'clearData':
@@ -269,6 +272,74 @@ describe('popup: LeetCode problem', () => {
     q<HTMLInputElement>('#practice-interview')!.click();
     await flush();
     expect(calls).toContainEqual({ type: 'setPracticeMode', mode: 'interview' });
+  });
+});
+
+describe('popup: code mode', () => {
+  const open = async (api: PopupApi) => {
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-settings')!.click();
+  };
+  const sw = () => q<HTMLInputElement>('#allow-code')!;
+
+  it('is an accessible switch, off by default, with a plain explanation', async () => {
+    const { api } = fake();
+    await open(api);
+    expect(sw().getAttribute('role')).toBe('switch');
+    expect(sw().getAttribute('aria-label')).toBe('Let Clippy write the solution');
+    expect(sw().checked).toBe(false);
+    expect(root.querySelector('label[for="allow-code"]')?.textContent).toBe(
+      'Let Clippy write the solution',
+    );
+    expect(root.textContent).toContain('Skips the learning step');
+    expect(root.textContent).toContain('never include the solution');
+  });
+
+  it('turning it on sends setAllowCode and keeps keyboard focus on the switch', async () => {
+    const { api, calls } = fake();
+    await open(api);
+    sw().focus();
+    sw().click();
+    await flush();
+    expect(calls).toContainEqual({ type: 'setAllowCode', allowed: true });
+    expect(sw().checked).toBe(true);
+    expect(document.activeElement?.id).toBe('allow-code');
+    expect(root.textContent).toContain('levels 1 and 2 stay hints');
+  });
+
+  it('turning it off again sends allowed: false', async () => {
+    const { api, calls } = fake();
+    await open(api);
+    sw().click();
+    await flush();
+    sw().click();
+    await flush();
+    expect(calls.filter((c) => c.type === 'setAllowCode')).toEqual([
+      { type: 'setAllowCode', allowed: true },
+      { type: 'setAllowCode', allowed: false },
+    ]);
+    expect(sw().checked).toBe(false);
+  });
+
+  it('"What was sent" says when code mode was on', async () => {
+    const body = (allowCode: boolean) =>
+      JSON.stringify({ pageType: 'coding', contextText: 'Title: Two Sum', allowCode, level: 3 });
+    for (const [on, expected] of [
+      [true, true],
+      [false, false],
+    ] as const) {
+      root.replaceChildren();
+      const { api } = fake({
+        send: async (m) =>
+          m.type === 'getLastSent'
+            ? { ok: true, lastSent: { ...lastSent, body: body(on) } }
+            : { ok: true, status: statusFor({ ...DEFAULT_PREFS }, 'leetcode.com', NOW) },
+      });
+      await mountPopup(root, api).init();
+      q<HTMLButtonElement>('#tab-sent')!.click();
+      await flush();
+      expect(q('[data-testid="code-mode-note"]') !== null).toBe(expected);
+    }
   });
 });
 

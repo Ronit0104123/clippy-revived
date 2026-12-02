@@ -22,6 +22,8 @@ export const PrefsSchema = z.object({
   sensitivity: z.union([z.literal(0), z.literal(1), z.literal(2)]).catch(1),
   practiceMode: z.enum(['practice', 'interview']).catch('practice'),
   autoHosts: z.array(z.string().min(1).max(253)).max(MAX_HOSTS).catch([]),
+  /** Code mode: replies may include full code. Off unless the user turns it on. */
+  allowCode: z.boolean().catch(false),
 });
 export type Prefs = z.infer<typeof PrefsSchema>;
 
@@ -41,6 +43,7 @@ export function statusFor(p: Prefs, host: string | undefined, now: number): Stat
     scale: { ...p.scale },
     sensitivity: p.sensitivity,
     practiceMode: p.practiceMode,
+    allowCode: p.allowCode,
     blockedHosts: [...p.suppressedHosts],
     autoHints: host !== undefined && p.autoHosts.includes(host),
     autoHosts: [...p.autoHosts],

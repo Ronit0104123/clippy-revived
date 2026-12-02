@@ -146,6 +146,14 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .ladder span { font-size: 11.5px; color: var(--muted); padding-top: 6px; border-top: 3px solid var(--border); }
 .ladder .done { border-color: var(--accent); opacity: .55; }
 .ladder .on { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.answer {
+  margin: 0; padding: 10px 12px; max-height: 220px; overflow: auto; border-radius: var(--radius);
+  border: 1px solid var(--border); background: var(--code-bg); color: var(--text);
+  font: 12px/1.55 var(--mono); white-space: pre; tab-size: 4;
+  scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+}
+.answer:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.copy-note { font-size: 12px; color: var(--muted); align-self: center; }
 .hint-text {
   margin: 0; padding: 12px 14px; border-radius: var(--radius); background: var(--accent-soft);
   border-left: 3px solid var(--accent); font-size: 14px; line-height: 1.55;
@@ -452,6 +460,34 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     else showError(res.error);
   }
 
+  // ---- Code mode: the reply carries code. Text nodes only, plus a Copy button. ----
+  function codeBlock(code: string) {
+    const codeEl = el('code', { text: code });
+    const note = el('span', { class: 'copy-note', attrs: { role: 'status' } });
+    const copy = async () => {
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error('no clipboard access');
+        await navigator.clipboard.writeText(code);
+        note.textContent = 'Copied';
+      } catch {
+        // Not allowed here: select the code so the user can copy it themselves.
+        try {
+          window.getSelection()?.selectAllChildren(codeEl);
+        } catch {
+          /* selecting is best effort */
+        }
+        note.textContent = 'Press Ctrl+C (⌘C on Mac) to copy';
+      }
+    };
+    return el('div', { class: 'code-block', attrs: { 'data-testid': 'code' } }, [
+      el('p', { class: 'label' }, [icon('code', 14), document.createTextNode('Code')]),
+      el('pre', { class: 'answer', attrs: { tabindex: '0', 'aria-label': 'Suggested code' } }, [
+        codeEl,
+      ]),
+      el('div', { class: 'actions' }, [btn('Copy', () => void copy(), '', 'copy'), note]),
+    ]);
+  }
+
   // ---- The hint ----
   function showHint(hint: HintResponse, level: HintLevel) {
     current = hint;
@@ -465,6 +501,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
       return li;
     });
     const next = level < 3 ? ((level + 1) as HintLevel) : null;
+    const answer = hint.code ? codeBlock(hint.code) : null;
 
     show(
       frame({
@@ -479,6 +516,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
             el('p', { class: 'label' }, [icon('check', 14), document.createTextNode('Try next')]),
             el('ol', { class: 'steps' }, steps),
           ]),
+          answer,
           el('p', { class: 'meta' }, [
             icon('lock', 14),
             document.createTextNode('Sent redacted. Exact text is in the Clippy popup.'),

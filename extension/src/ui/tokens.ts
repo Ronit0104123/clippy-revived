@@ -71,6 +71,7 @@ export const CONTEXT_CSS = `
 .ctx-body.code { font: 12px/1.6 var(--mono); background: var(--code-bg); white-space: pre; overflow-wrap: normal; }
 .ctx-body:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .ctx-title { font-weight: 600; }
+.ctx-note { margin: 0; font-size: 12px; color: var(--muted); }
 .redacted {
   display: inline-block; padding: 0 6px; margin: 0 1px; border-radius: 4px;
   font: 600 11px/1.6 var(--font); background: var(--accent-soft); color: var(--accent-strong);
