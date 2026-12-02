@@ -17,6 +17,8 @@ export class ProviderError extends Error {
 }
 
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
+/** Below the extension's 20 s timeout, so the user gets our error, not a hang. */
+export const UPSTREAM_TIMEOUT_MS = 15_000;
 
 const JSON_SCHEMA = {
   type: 'object',
@@ -54,20 +56,31 @@ export class OpenAIProvider implements LLMProvider {
   ) {}
 
   async hint(req: ProxyRequest): Promise<HintResponse> {
-    const res = await this.fetchFn(OPENAI_URL, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: this.model,
-        messages: buildMessages(req),
-        temperature: 0.4,
-        max_tokens: 500,
-        response_format: {
-          type: 'json_schema',
-          json_schema: { name: 'hint', strict: true, schema: JSON_SCHEMA },
-        },
-      }),
-    });
+    let res: Response;
+    try {
+      res = await this.fetchFn(OPENAI_URL, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: this.model,
+          messages: buildMessages(req),
+          temperature: 0.4,
+          max_tokens: 500,
+          response_format: {
+            type: 'json_schema',
+            json_schema: { name: 'hint', strict: true, schema: JSON_SCHEMA },
+          },
+        }),
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+    } catch (e) {
+      const timedOut = (e as Error)?.name === 'TimeoutError';
+      console.error(`upstream ${timedOut ? 'timeout' : 'network error'}`);
+      throw new ProviderError(
+        timedOut ? 'upstream timeout' : 'upstream unreachable',
+        timedOut ? 504 : 502,
+      );
+    }
     if (res.status === 429) throw new ProviderError('upstream rate limited', 429);
     if (!res.ok) {
       // Status + OpenAI's error code only; never request or response content.

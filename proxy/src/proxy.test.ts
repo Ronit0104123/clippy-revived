@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHandler } from './handler';
+import { createHandler, type Deps, type LogEntry } from './handler';
 import { buildMessages, defuse } from './prompt';
 import { normalise, OpenAIProvider, ProviderError, type LLMProvider } from './provider';
-import { createRateLimiter } from './ratelimit';
+import { bindingLimiter, createRateLimiter } from './ratelimit';
 
 const good = { hint: 'Your loop never checks the last index.', steps: ['a', 'b', 'c'] };
 const body = { pageType: 'coding', contextText: 'Two Sum', level: 1 };
@@ -11,10 +11,17 @@ const post = (b: unknown, headers: Record<string, string> = {}) =>
   new Request('https://p.dev/hint', {
     method: 'POST',
     body: typeof b === 'string' ? b : JSON.stringify(b),
-    headers: { origin: 'chrome-extension://abc', ...headers },
+    headers: { origin: 'chrome-extension://abc', 'content-type': 'application/json', ...headers },
   });
-const handler = (provider: LLMProvider | null = ok) =>
-  createHandler({ provider, now: () => 0 }, () => true);
+const deps = (over: Partial<Deps> = {}): Deps => ({
+  provider: ok,
+  now: () => 0,
+  limiter: () => true,
+  allowedExtensionIds: [],
+  requestId: () => 'req-1',
+  ...over,
+});
+const handler = (provider: LLMProvider | null = ok) => createHandler(deps({ provider }));
 
 describe('handler', () => {
   it('returns a validated hint', async () => {
@@ -59,13 +66,78 @@ describe('handler', () => {
   });
 
   it('429 when the limiter says no', async () => {
-    const h = createHandler({ provider: ok, now: () => 0 }, () => false);
+    const h = createHandler(deps({ limiter: () => false }));
     expect((await h(post(body))).status).toBe(429);
   });
 
   it('health check', async () => {
     const res = await handler()(new Request('https://p.dev/health'));
     expect(await res.json()).toEqual({ ok: true, configured: true });
+  });
+});
+
+describe('production hardening', () => {
+  it('only the allowlisted extension may call /hint', async () => {
+    const h = createHandler(deps({ allowedExtensionIds: ['abc'] }));
+    expect((await h(post(body))).status).toBe(200);
+    const other = await h(post(body, { origin: 'chrome-extension://zzz' }));
+    expect(other.status).toBe(403);
+    expect(other.headers.get('access-control-allow-origin')).toBe('null');
+    expect((await h(post(body, { origin: '' }))).status).toBe(403);
+  });
+
+  it('requires a JSON content type', async () => {
+    expect((await handler()(post(body, { 'content-type': 'text/plain' }))).status).toBe(415);
+  });
+
+  it('rejects an oversized declared length without reading the body', async () => {
+    expect((await handler()(post(body, { 'content-length': '999999' }))).status).toBe(413);
+  });
+
+  it('sets no-store, nosniff and a request id', async () => {
+    const res = await handler()(post(body));
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-request-id')).toBe('req-1');
+  });
+
+  it('logs one line per request with no page text or model output', async () => {
+    const lines: LogEntry[] = [];
+    let t = 0;
+    const h = createHandler(deps({ log: (e) => lines.push(e), now: () => (t += 5) }));
+    await h(post({ ...body, contextText: 'my secret code' }));
+    await h(post({ ...body, contextText: '' }));
+    expect(lines).toEqual([
+      { id: 'req-1', status: 200, ms: expect.any(Number), pageType: 'coding', level: 1 },
+      { id: 'req-1', status: 400, ms: expect.any(Number), error: 'bad_request' },
+    ]);
+    expect(JSON.stringify(lines)).not.toMatch(/secret|loop/);
+  });
+
+  it('upstream timeout maps to a timeout error code', async () => {
+    const slow: LLMProvider = { hint: () => Promise.reject(new ProviderError('t', 504)) };
+    const res = await handler(slow)(post(body));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'timeout' });
+  });
+
+  it('provider aborts a hung upstream call', async () => {
+    const fetchFn = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    });
+    const p = new OpenAIProvider('sk-test', 'm', fetchFn as unknown as typeof fetch);
+    await expect(p.hint({ pageType: 'coding', contextText: 'x', level: 1 })).rejects.toMatchObject({
+      status: 504,
+    });
+  });
+
+  it('binding limiter uses the IP key and fails open', async () => {
+    const limit = vi.fn(async () => ({ success: false }));
+    expect(await bindingLimiter({ limit })('1.1.1.1', 0)).toBe(false);
+    expect(limit).toHaveBeenCalledWith({ key: '1.1.1.1' });
+    const broken = bindingLimiter({ limit: () => Promise.reject(new Error('down')) });
+    expect(await broken('1.1.1.1', 0)).toBe(true);
   });
 });
 
