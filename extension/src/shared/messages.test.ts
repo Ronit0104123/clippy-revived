@@ -7,11 +7,10 @@ import {
 } from './messages';
 
 const validHint = {
-  consent: true,
   host: 'leetcode.com',
   pageType: 'coding',
   contextText: 'Two Sum',
-  mode: 'first',
+  level: 1,
 };
 
 describe('MessageSchema', () => {
@@ -52,10 +51,14 @@ describe('MessageSchema', () => {
 });
 
 describe('HintRequestSchema', () => {
-  it('requires consent to be literal true', () => {
-    for (const consent of [false, 'true', 1, undefined]) {
-      expect(HintRequestSchema.safeParse({ ...validHint, consent }).success).toBe(false);
+  it('only accepts levels 1-3', () => {
+    for (const level of [0, 4, '1', 1.5]) {
+      expect(HintRequestSchema.safeParse({ ...validHint, level }).success).toBe(false);
     }
+  });
+
+  it('carries consent in storage, not in the message', () => {
+    expect(HintRequestSchema.safeParse({ ...validHint, consent: true }).success).toBe(false);
   });
 
   it('rejects a full URL field (host only is sent)', () => {
@@ -77,17 +80,16 @@ describe('HintRequestSchema', () => {
 });
 
 describe('HintResponseSchema', () => {
-  const steps = ['a', 'b', 'c'];
-  it('accepts 1-2 questions and 3-5 steps', () => {
-    expect(HintResponseSchema.safeParse({ questions: ['q?'], steps }).success).toBe(true);
+  const hint = 'Your loop skips the last index.';
+  it('accepts a hint and 2-4 steps', () => {
+    expect(HintResponseSchema.safeParse({ hint, steps: ['a', 'b'] }).success).toBe(true);
   });
   it.each([
-    ['no questions', { questions: [], steps }],
-    ['3 questions', { questions: ['a', 'b', 'c'], steps }],
-    ['2 steps', { questions: ['q'], steps: ['a', 'b'] }],
-    ['6 steps', { questions: ['q'], steps: ['1', '2', '3', '4', '5', '6'] }],
-    ['non-string step', { questions: ['q'], steps: ['a', 'b', { html: '<img onerror>' }] }],
-    ['extra key', { questions: ['q'], steps, script: 'x' }],
+    ['empty hint', { hint: '', steps: ['a', 'b'] }],
+    ['1 step', { hint, steps: ['a'] }],
+    ['5 steps', { hint, steps: ['1', '2', '3', '4', '5'] }],
+    ['non-string step', { hint, steps: ['a', { html: '<img onerror>' }] }],
+    ['extra key', { hint, steps: ['a', 'b'], script: 'x' }],
   ])('rejects %s', (_l, r) => {
     expect(HintResponseSchema.safeParse(r).success).toBe(false);
   });

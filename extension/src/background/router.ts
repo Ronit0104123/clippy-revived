@@ -3,6 +3,7 @@ import {
   blockedReason,
   DEFAULT_PREFS,
   type Prefs,
+  setAutoHints,
   setSuppressed,
   SNOOZE_MS,
   statusFor,
@@ -90,6 +91,9 @@ export async function handleMessage(
       return save({ ...prefs, sensitivity: msg.level });
     case 'setPracticeMode':
       return save({ ...prefs, practiceMode: msg.mode });
+    case 'setAutoHints':
+      if (!host) return fail('no host');
+      return save(setAutoHints(prefs, host, msg.allowed));
     case 'resetLearning':
       return save({ ...prefs, scale: { ...DEFAULT_PREFS.scale } });
     case 'feedback':
@@ -110,6 +114,8 @@ export async function handleMessage(
       const p = msg.payload;
       if (!host || p.host !== host) return fail('host mismatch');
       if (blockedReason(statusFor(prefs, host, now), now)) return fail('not allowed');
+      // The opt-in lives in our storage, not in the message: a page can't fake it.
+      if (!prefs.autoHosts.includes(host)) return fail('no_consent');
       if (now - (await deps.session.getLastHintAt()) < HINT_COOLDOWN_MS) return fail('cooldown');
       await deps.session.setLastHintAt(now);
 
@@ -117,12 +123,11 @@ export async function handleMessage(
       const body = JSON.stringify({
         pageType: p.pageType,
         contextText: p.contextText,
-        mode: p.mode,
+        level: p.level,
         ...(p.problem ? { problem: p.problem } : {}),
-        ...(p.reply ? { reply: p.reply } : {}),
-        ...(p.previous ? { previous: p.previous } : {}),
+        ...(p.previous?.length ? { previous: p.previous } : {}),
       });
-      await deps.session.setLastSent({ at: now, host, pageType: p.pageType, mode: p.mode, body });
+      await deps.session.setLastSent({ at: now, host, pageType: p.pageType, level: p.level, body });
       const out = await deps.proxy.send(body);
       return out.ok ? { ok: true, hint: out.hint } : fail(out.error);
     }

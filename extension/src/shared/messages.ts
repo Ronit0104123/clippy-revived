@@ -18,13 +18,14 @@ export const StruggleScoreSchema = z.strictObject({
 export type StruggleScore = z.infer<typeof StruggleScoreSchema>;
 
 export const HintResponseSchema = z.strictObject({
-  questions: z.array(shortText).min(1).max(2),
-  steps: z.array(shortText).min(3).max(5),
+  hint: z.string().min(1).max(600),
+  steps: z.array(shortText).min(2).max(4),
 });
 export type HintResponse = z.infer<typeof HintResponseSchema>;
 
-export const HintModeSchema = z.enum(['first', 'bigger', 'reply']);
-export type HintMode = z.infer<typeof HintModeSchema>;
+/** Hint ladder: 1 = nudge, 2 = approach, 3 = walkthrough (still no full code). */
+export const HintLevelSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+export type HintLevel = z.infer<typeof HintLevelSchema>;
 
 export const DifficultySchema = z.enum(['easy', 'medium', 'hard']);
 export const PracticeModeSchema = z.enum(['practice', 'interview']);
@@ -42,21 +43,22 @@ export const ProblemContextSchema = z.strictObject({
 });
 export type ProblemContext = z.infer<typeof ProblemContextSchema>;
 
+// Consent is not a field here: the background checks the stored per-site opt-in.
 export const HintRequestSchema = z.strictObject({
-  consent: z.literal(true),
   host,
   pageType: PageTypeSchema,
   contextText: z.string().min(1).max(MAX_CONTEXT_CHARS),
   problem: ProblemContextSchema.optional(),
-  mode: HintModeSchema,
-  reply: z.string().min(1).max(500).optional(),
-  previous: HintResponseSchema.optional(),
+  level: HintLevelSchema,
+  /** Earlier hints for this problem, so the next level doesn't repeat them. */
+  previous: z.array(z.string().min(1).max(600)).max(2).optional(),
 });
 export type HintRequest = z.infer<typeof HintRequestSchema>;
 
 /** Why a hint could not be fetched — each has its own UI state. */
 export const HintErrorSchema = z.enum([
   'not_configured',
+  'no_consent',
   'network',
   'rate_limited',
   'cooldown',
@@ -69,7 +71,7 @@ export const LastSentSchema = z.strictObject({
   at: z.number(),
   host,
   pageType: PageTypeSchema,
-  mode: HintModeSchema,
+  level: HintLevelSchema,
   body: z.string().max(20_000),
 });
 export type LastSent = z.infer<typeof LastSentSchema>;
@@ -78,9 +80,9 @@ export const SensitivitySchema = z.union([z.literal(0), z.literal(1), z.literal(
 export type Sensitivity = z.infer<typeof SensitivitySchema>;
 
 export const FeedbackActionSchema = z.enum([
-  'yes',
+  'helpful',
   'biggerHint',
-  'no',
+  'notNow',
   'notHelpful',
   'snooze',
   'neverThisSite',
@@ -97,6 +99,8 @@ export const MessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('setSuppressed'), host, suppressed: z.boolean() }),
   z.strictObject({ type: z.literal('setSensitivity'), level: SensitivitySchema }),
   z.strictObject({ type: z.literal('setPracticeMode'), mode: PracticeModeSchema }),
+  // popup names the host; content may only change its own tab's host
+  z.strictObject({ type: z.literal('setAutoHints'), host: host.optional(), allowed: z.boolean() }),
   z.strictObject({ type: z.literal('resetLearning') }),
   z.strictObject({ type: z.literal('getLastSent') }),
   z.strictObject({ type: z.literal('clearData') }),
@@ -131,6 +135,9 @@ export const StatusSchema = z.strictObject({
   sensitivity: SensitivitySchema,
   practiceMode: PracticeModeSchema,
   blockedHosts: z.array(host).max(500),
+  /** Hints show up on their own on this host (user opted in once). */
+  autoHints: z.boolean(),
+  autoHosts: z.array(host).max(500),
 });
 export type Status = z.infer<typeof StatusSchema>;
 
@@ -158,6 +165,7 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
   setSuppressed: ['popup'],
   setSensitivity: ['popup'],
   setPracticeMode: ['popup'],
+  setAutoHints: ['popup', 'content'],
   resetLearning: ['popup'],
   getLastSent: ['popup'],
   clearData: ['popup'],

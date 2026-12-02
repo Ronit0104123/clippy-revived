@@ -21,6 +21,7 @@ export const PrefsSchema = z.object({
     .catch({ coding: 1, article: 1, video: 1, generic: 1 }),
   sensitivity: z.union([z.literal(0), z.literal(1), z.literal(2)]).catch(1),
   practiceMode: z.enum(['practice', 'interview']).catch('practice'),
+  autoHosts: z.array(z.string().min(1).max(253)).max(MAX_HOSTS).catch([]),
 });
 export type Prefs = z.infer<typeof PrefsSchema>;
 
@@ -41,6 +42,8 @@ export function statusFor(p: Prefs, host: string | undefined, now: number): Stat
     sensitivity: p.sensitivity,
     practiceMode: p.practiceMode,
     blockedHosts: [...p.suppressedHosts],
+    autoHints: host !== undefined && p.autoHosts.includes(host),
+    autoHosts: [...p.autoHosts],
   };
 }
 
@@ -60,9 +63,9 @@ export function blockedReason(s: Status, now: number): 'off' | 'snoozed' | 'supp
   return null;
 }
 
-/** "No thanks" raises this page type's bar 10%; "Yes" lowers it 5%. Clamped. */
+/** "Not now" (came too early) raises this page type's bar 10%; "Helpful" lowers it 5%. Clamped. */
 export function nextScale(current: number, action: FeedbackAction): number {
-  const f = action === 'no' ? 1.1 : action === 'yes' ? 0.95 : 1;
+  const f = action === 'notNow' ? 1.1 : action === 'helpful' ? 0.95 : 1;
   const v = Math.round(current * f * 1000) / 1000;
   return Math.min(SCALE_MAX, Math.max(SCALE_MIN, v));
 }
@@ -71,6 +74,11 @@ export function setSuppressed(p: Prefs, host: string, suppressed: boolean): Pref
   const rest = p.suppressedHosts.filter((h) => h !== host);
   const hosts = suppressed ? [...rest, host].slice(-MAX_HOSTS) : rest;
   return { ...p, suppressedHosts: hosts };
+}
+
+export function setAutoHints(p: Prefs, host: string, allowed: boolean): Prefs {
+  const rest = p.autoHosts.filter((h) => h !== host);
+  return { ...p, autoHosts: allowed ? [...rest, host].slice(-MAX_HOSTS) : rest };
 }
 
 export function applyFeedback(
@@ -85,8 +93,8 @@ export function applyFeedback(
       return { ...p, snoozedUntil: now + SNOOZE_MS };
     case 'neverThisSite':
       return setSuppressed(p, host, true);
-    case 'yes':
-    case 'no':
+    case 'helpful':
+    case 'notNow':
       return { ...p, scale: { ...p.scale, [pageType]: nextScale(p.scale[pageType], action) } };
     case 'biggerHint':
     case 'notHelpful':

@@ -1,31 +1,46 @@
 import type { Extracted } from '../core/extract';
-import type { FeedbackAction, HintMode, HintResponse } from '../shared/messages';
+import type { FeedbackAction, HintLevel, HintResponse } from '../shared/messages';
 import { contextView } from '../ui/context-view';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/icons';
 import { mascot } from '../ui/mascot';
 import { CONTEXT_CSS, TOKENS, TOKENS_DARK } from '../ui/tokens';
 
-// The on-page helper card. States:
-//   prompt → review (exact text) → loading → hint ⇄ loading (bigger / reply) | error
+// The on-page helper card.
+//   First time on a site: consent (once) → hint.
+//   After that: stuck → hint appears on its own (fetched first, so no empty card).
+//   Hints climb a ladder: nudge → approach → walkthrough.
 // Every string from the page or the model is set with textContent.
 
 export type HintCall = { ok: true; hint: HintResponse } | { ok: false; error: string };
 
-type Req = { mode: HintMode; contextText: string; reply?: string; previous?: HintResponse };
+export type HintReq = { level: HintLevel; contextText: string; previous?: string[] };
 
 export type WidgetHandlers = {
   onFeedback: (action: FeedbackAction) => void;
-  /** Build the exact text that would be sent (called after "Yes"). */
+  /** Build the exact text that will be sent. */
   getPreview: () => Extracted;
   /** Send a request. The widget never talks to the network itself. */
-  request: (req: Req) => Promise<HintCall>;
+  request: (req: HintReq) => Promise<HintCall>;
+  /** Store the per-site opt-in. Resolves false if it could not be saved. */
+  allow: () => Promise<boolean>;
+};
+
+export const LEVELS: Record<HintLevel, { name: string; next: string }> = {
+  1: { name: 'Nudge', next: 'Show the approach' },
+  2: { name: 'Approach', next: 'Walk me through it' },
+  3: { name: 'Walkthrough', next: '' },
 };
 
 export const ERROR_COPY: Record<string, { title: string; body: string; retry: boolean }> = {
   not_configured: {
     title: 'Helper is not connected',
     body: 'The hint service is not set up yet. Check Settings → Hint service in the Clippy popup.',
+    retry: false,
+  },
+  no_consent: {
+    title: 'Hints are off for this site',
+    body: 'Turn on auto hints for this site from the Clippy popup.',
     retry: false,
   },
   network: {
@@ -86,13 +101,6 @@ ${CONTEXT_CSS}
 h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; letter-spacing: -.005em; }
 .sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .tools { display: flex; gap: 2px; margin: -4px -6px 0 0; }
-.stepper { display: flex; align-items: center; gap: 6px; padding: 0 var(--s3) 12px; font-size: 12px; color: var(--muted); }
-.stepper .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
-.stepper .on { color: var(--text); font-weight: 600; }
-.stepper .on .dot { background: var(--accent); }
-.stepper .done .dot { background: var(--accent); opacity: .5; }
-.stepper span { display: inline-flex; align-items: center; gap: 6px; }
-.stepper .sep { width: 16px; height: 1px; background: var(--border-strong); }
 
 button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -102,7 +110,7 @@ button {
 }
 button:hover { background: var(--surface); }
 button:active { transform: translateY(1px); }
-button:focus-visible, textarea:focus-visible, input:focus-visible, .q:focus-visible {
+button:focus-visible, input:focus-visible, summary:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 2px;
 }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -117,31 +125,25 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .actions .grow { flex: 1; }
 .footer { border-top: 1px solid var(--border); padding: 12px var(--s3); background: var(--surface); }
 
-.why {
-  display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none;
-}
-.why li { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
-.disclosure .chev { transition: transform var(--t); }
-.disclosure[aria-expanded="true"] .chev { transform: rotate(90deg); }
 
 .meta { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); }
 
 .label { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--s2); font-size: 12px; font-weight: 600; color: var(--muted); }
-.qs { display: grid; gap: var(--s2); }
-.q {
-  all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%;
-  padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface);
-  font: 500 13px/1.45 var(--font); color: var(--text); transition: border-color var(--t), background var(--t);
+.ladder { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 var(--s3) 12px; }
+.ladder span { font-size: 11.5px; color: var(--muted); padding-top: 6px; border-top: 3px solid var(--border); }
+.ladder .done { border-color: var(--accent); opacity: .55; }
+.ladder .on { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.hint-text {
+  margin: 0; padding: 12px 14px; border-radius: var(--radius); background: var(--accent-soft);
+  border-left: 3px solid var(--accent); font-size: 14px; line-height: 1.55;
 }
-.q:hover { border-color: var(--border-strong); }
-.q[aria-expanded="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.reply { display: grid; gap: var(--s2); padding: var(--s2) 0 0; }
-.reply[hidden] { display: none; }
-textarea {
-  width: 100%; min-height: 64px; resize: vertical; padding: var(--s2) 12px;
-  font: 13px/1.5 var(--font); color: var(--text); background: var(--bg);
-  border: 1px solid var(--border-strong); border-radius: var(--radius);
-}
+ul.sends { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+ul.sends li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+ul.sends li svg { flex: none; margin-top: 2px; color: var(--accent-strong); }
+details.peek summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+details.peek[open] summary { margin-bottom: var(--s2); }
+.actions.quiet-row { gap: 0; margin-top: 6px; }
+.actions.quiet-row button { height: 28px; font-size: 12px; }
 ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 2px; }
 ol.steps li {
   counter-increment: s; position: relative; display: grid; grid-template-columns: 24px 1fr auto; gap: 10px;
@@ -177,9 +179,6 @@ ol.steps input { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(-
 }
 `;
 
-type Step = 1 | 2 | 3;
-const STEPS = ['Ask', 'Review', 'Hint'];
-
 export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) {
   const live = el('div', { class: 'sr', attrs: { 'aria-live': 'polite' } });
   const miniLabel = el('span');
@@ -191,44 +190,40 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   root.append(live, mini);
 
   let card: HTMLElement | null = null;
+  let pending = false;
   let contextText = '';
+  let reason = '';
+  let given: string[] = [];
   let current: HintResponse | undefined;
-  let lastReq: Req | null = null;
+  let lastReq: HintReq | null = null;
 
   const announce = (s: string) => (live.textContent = s);
 
   const btn = (text: string, onClick: () => void, cls = '', ic?: IconName, iconAfter = false) => {
     const b = el('button', { class: cls, attrs: { type: 'button' }, on: { click: onClick } });
-    const label = document.createTextNode(text);
     if (ic && !iconAfter) b.append(icon(ic, 15));
-    b.append(label);
+    b.append(document.createTextNode(text));
     if (ic && iconAfter) b.append(icon(ic, 15));
     return b;
   };
 
-  function stepper(step: Step) {
-    const parts: Node[] = [];
-    STEPS.forEach((name, i) => {
-      if (i) parts.push(el('span', { class: 'sep' }));
-      const n = (i + 1) as Step;
-      parts.push(
-        el('span', { class: n === step ? 'on' : n < step ? 'done' : '' }, [
-          el('span', { class: 'dot' }),
-          document.createTextNode(name),
-        ]),
-      );
-    });
+  function ladder(level: HintLevel) {
     return el(
       'div',
-      { class: 'stepper', attrs: { 'aria-label': `Step ${step} of 3: ${STEPS[step - 1]}` } },
-      parts,
+      { class: 'ladder', attrs: { 'aria-label': `Hint ${level} of 3: ${LEVELS[level].name}` } },
+      ([1, 2, 3] as const).map((n) =>
+        el('span', {
+          class: n === level ? 'on' : n < level ? 'done' : '',
+          text: LEVELS[n].name,
+        }),
+      ),
     );
   }
 
   function frame(o: {
     title: string;
     sub?: string;
-    step?: Step;
+    level?: HintLevel;
     body: Array<Node | null>;
     footer?: Node;
     onClose: () => void;
@@ -270,7 +265,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
             ),
           ]),
         ]),
-        o.step ? stepper(o.step) : null,
+        o.level ? ladder(o.level) : null,
         el('div', { class: 'scroll' }, o.body),
         o.footer ? el('div', { class: 'footer' }, [o.footer]) : null,
       ],
@@ -316,182 +311,116 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     mini.hidden = true;
   }
 
-  // ---- 1. Ask ----
-  function showPrompt(evidence: string[]) {
-    const dismiss = () => {
-      h.onFeedback('no');
-      close();
+  const fb =
+    (action: FeedbackAction, then = close) =>
+    () => {
+      h.onFeedback(action);
+      then();
     };
-    const why = el(
-      'ul',
-      { class: 'why', attrs: { hidden: '', id: 'clippy-why' } },
-      evidence.map((e) => el('li', { text: e })),
-    );
-    const whyBtn = el(
-      'button',
-      {
-        class: 'quiet disclosure',
-        attrs: { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'clippy-why' },
-      },
-      [icon('chevron', 14), document.createTextNode('Why am I asking?')],
-    );
-    whyBtn.querySelector('svg')?.classList.add('chev');
-    whyBtn.addEventListener('click', () => {
-      const open = why.toggleAttribute('hidden') === false;
-      whyBtn.setAttribute('aria-expanded', String(open));
-    });
 
-    show(
-      frame({
-        title: 'Looks tricky. Want help?',
-        sub: 'Nothing leaves this tab unless you say yes.',
-        mini: 'Want help?',
-        onClose: dismiss,
-        body: [
-          el('div', { class: 'actions' }, [
-            btn(
-              'Yes, help me',
-              () => {
-                h.onFeedback('yes');
-                showPreview();
-              },
-              'primary',
-            ),
-            btn('No thanks', dismiss),
-          ]),
-          evidence.length ? el('div', {}, [whyBtn, why]) : null,
-        ],
-        footer: el('div', { class: 'actions' }, [
-          btn(
-            'Snooze 30 min',
-            () => {
-              h.onFeedback('snooze');
-              close();
-            },
-            'quiet',
-            'clock',
-          ),
-          btn(
-            "Don't ask on this site",
-            () => {
-              h.onFeedback('neverThisSite');
-              close();
-            },
-            'quiet',
-            'slash',
-          ),
-        ]),
-      }),
-    );
-    announce('Clippy: Looks tricky. Want help?');
-  }
-
-  // ---- 2. Review: exactly what will be sent ----
-  function showPreview() {
+  function start(evidence: string[]) {
     const ex = h.getPreview();
     contextText = ex.text;
+    reason = evidence.slice(0, 2).join(' · ');
+    given = [];
     current = undefined;
+    return ex;
+  }
+
+  // ---- First time on a site: one consent card ----
+  function offer(o: { evidence: string[]; host: string; sends: string[] }) {
+    const ex = start(o.evidence);
     const notes = [
       `${ex.text.length.toLocaleString()} characters`,
       ex.redactions
         ? `${ex.redactions} item${ex.redactions > 1 ? 's' : ''} removed`
         : 'nothing sensitive found',
-      ex.truncated ? 'trimmed to fit' : null,
-    ].filter(Boolean);
+    ].join(' · ');
+    const allow = async () => {
+      if (!(await h.allow())) return showError('network');
+      h.onFeedback('helpful');
+      await run({ level: 1, contextText }, true);
+    };
     show(
       frame({
-        title: 'Review what will be sent',
-        sub: 'Sent once to the hint service. Form fields are never read.',
-        step: 2,
-        mini: 'Review before sending',
-        onClose: close,
+        title: 'Stuck? Clippy can jump in',
+        sub: `Turn on once for ${o.host}. After that, hints show up on their own when you're stuck.`,
+        mini: 'Hints for this site?',
+        onClose: fb('notNow'),
         body: [
-          contextView(ex.text, { testId: 'preview' }),
-          el('p', { class: 'meta' }, [
-            icon('lock', 14),
-            document.createTextNode(notes.join(' · ')),
+          reason ? el('p', { class: 'meta', text: `Why now: ${reason}` }) : null,
+          el('div', {}, [
+            el('p', { class: 'label' }, [
+              icon('lock', 14),
+              document.createTextNode('What gets sent'),
+            ]),
+            el(
+              'ul',
+              { class: 'sends' },
+              o.sends.map((t) => el('li', {}, [icon('check', 14), el('span', { text: t })])),
+            ),
+          ]),
+          el('details', { class: 'peek' }, [
+            el('summary', { text: `See the exact text (${notes})` }),
+            contextView(ex.text, { testId: 'preview' }),
           ]),
         ],
-        footer: el('div', { class: 'actions end' }, [
-          btn('Cancel', close),
-          btn('Send', () => void run({ mode: 'first', contextText }), 'primary', 'send', true),
+        footer: el('div', {}, [
+          el('div', { class: 'actions' }, [
+            btn('Turn on and show hint', () => void allow(), 'primary', 'bulb'),
+            btn('Not now', fb('notNow')),
+          ]),
+          el('div', { class: 'actions quiet-row' }, [
+            btn("Don't ask on this site", fb('neverThisSite'), 'quiet', 'slash'),
+          ]),
         ]),
       }),
     );
+    announce('Clippy can give hints on this site.');
   }
 
-  // ---- 3. Loading ----
-  function showLoading(label: string) {
+  // ---- Already opted in: fetch first, then show the hint ----
+  async function deliver(evidence: string[]) {
+    start(evidence);
+    pending = true;
+    try {
+      await run({ level: 1, contextText }, false);
+    } finally {
+      pending = false;
+    }
+  }
+
+  function showLoading(level: HintLevel) {
     const bars = [0, 1, 2].map(() => el('div', { class: 'skeleton' }));
     const node = frame({
-      title: label,
+      title: `Getting the ${LEVELS[level].name.toLowerCase()}…`,
       sub: 'Usually a few seconds.',
-      step: 3,
+      level,
       mini: 'Thinking…',
       onClose: close,
       body: [el('div', { attrs: { 'aria-busy': 'true' } }, bars)],
     });
     node.classList.add('thinking');
     show(node, '.tool');
-    bars.forEach((s, i) => {
-      s.style.width = ['92%', '78%', '64%'][i] ?? '80%';
-      s.style.marginTop = i ? '10px' : '0';
+    bars.forEach((b, i) => {
+      b.style.width = ['92%', '78%', '64%'][i] ?? '80%';
+      b.style.marginTop = i ? '10px' : '0';
     });
-    announce(label);
+    announce('Getting a hint');
   }
 
-  async function run(req: Req) {
+  async function run(req: HintReq, visible: boolean) {
     lastReq = req;
-    showLoading(req.mode === 'bigger' ? 'Finding a bigger hint…' : 'Thinking…');
+    if (visible) showLoading(req.level);
     const res = await h.request(req);
-    if (res.ok) showHint(res.hint);
+    if (res.ok) showHint(res.hint, req.level);
     else showError(res.error);
   }
 
-  // ---- 4. Hint ----
-  function showHint(hint: HintResponse) {
+  // ---- The hint ----
+  function showHint(hint: HintResponse, level: HintLevel) {
     current = hint;
-    let selected: string | null = null;
-
-    const textarea = el('textarea', {
-      attrs: { id: 'clippy-reply', maxlength: '400', placeholder: 'Your thinking so far…' },
-    });
-    const sendReply = btn(
-      'Send answer',
-      () => {
-        const answer = textarea.value.trim();
-        if (!answer) return;
-        const reply = (selected ? `Q: ${selected}\nA: ${answer}` : answer).slice(0, 500);
-        void run({ mode: 'reply', contextText, reply, previous: hint });
-      },
-      'primary',
-      'send',
-      true,
-    );
-    sendReply.disabled = true;
-    textarea.addEventListener('input', () => (sendReply.disabled = !textarea.value.trim()));
-    const replyBox = el('div', { class: 'reply', attrs: { hidden: '', id: 'clippy-reply-box' } }, [
-      el('label', { class: 'sr', text: 'Your answer', attrs: { for: 'clippy-reply' } }),
-      textarea,
-      el('div', { class: 'actions end' }, [sendReply]),
-    ]);
-
-    const chips = hint.questions.map((q) => {
-      const chip = el('button', {
-        class: 'chip q',
-        text: q,
-        attrs: { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'clippy-reply-box' },
-      });
-      chip.addEventListener('click', () => {
-        selected = q;
-        chips.forEach((c) => c.setAttribute('aria-expanded', String(c === chip)));
-        chip.after(replyBox);
-        replyBox.hidden = false;
-        textarea.focus();
-      });
-      return chip;
-    });
-
+    given = [...given, hint.hint].slice(-2);
     const steps = hint.steps.map((s, i) => {
       const box = el('input', {
         attrs: { type: 'checkbox', 'aria-label': `Mark step ${i + 1} done` },
@@ -500,59 +429,58 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
       box.addEventListener('change', () => li.classList.toggle('done', box.checked));
       return li;
     });
+    const next = level < 3 ? ((level + 1) as HintLevel) : null;
 
     show(
       frame({
-        title: "Here's a nudge",
-        sub: 'Answer a question for a sharper hint, or work through the steps.',
-        step: 3,
+        title: LEVELS[level].name === 'Nudge' ? "Here's what to look at" : LEVELS[level].name,
+        sub: reason || undefined,
+        level,
         mini: 'Hint ready',
         onClose: close,
         body: [
-          el('div', {}, [
-            el('p', { class: 'label' }, [icon('help', 14), document.createTextNode('Think about')]),
-            el(
-              'div',
-              { class: 'qs', attrs: { role: 'group', 'aria-label': 'Questions to think about' } },
-              chips,
-            ),
-          ]),
+          el('p', { class: 'hint-text', text: hint.hint, attrs: { 'data-testid': 'hint' } }),
           el('div', {}, [
             el('p', { class: 'label' }, [icon('check', 14), document.createTextNode('Try next')]),
             el('ol', { class: 'steps' }, steps),
           ]),
+          el('p', { class: 'meta' }, [
+            icon('lock', 14),
+            document.createTextNode('Sent redacted. Exact text is in the Clippy popup.'),
+          ]),
         ],
-        footer: el('div', { class: 'actions' }, [
-          btn(
-            'Bigger hint',
-            () => {
-              h.onFeedback('biggerHint');
-              void run({ mode: 'bigger', contextText, previous: hint });
-            },
-            'primary',
-            'bulb',
+        footer: el('div', {}, [
+          el(
+            'div',
+            { class: 'actions' },
+            [
+              next
+                ? btn(
+                    LEVELS[level].next,
+                    () => {
+                      h.onFeedback('biggerHint');
+                      void run({ level: next, contextText, previous: given }, true);
+                    },
+                    'primary',
+                    'bulb',
+                  )
+                : null,
+              btn('Got it', fb('helpful'), next ? '' : 'primary', 'check'),
+            ].filter(Boolean) as Node[],
           ),
-          btn('Not helpful', () => {
-            h.onFeedback('notHelpful');
-            close();
-          }),
-          el('span', { class: 'grow' }),
-          btn(
-            "Don't ask again on this site",
-            () => {
-              h.onFeedback('neverThisSite');
-              close();
-            },
-            'quiet',
-          ),
+          el('div', { class: 'actions quiet-row' }, [
+            btn('Too early', fb('notNow'), 'quiet'),
+            btn('Not helpful', fb('notHelpful'), 'quiet'),
+            el('span', { class: 'grow' }),
+            btn('Snooze 30 min', fb('snooze'), 'quiet', 'clock'),
+          ]),
         ]),
       }),
-      '.chip',
     );
-    announce(`Hint ready: ${hint.questions.length} questions and ${hint.steps.length} steps.`);
+    announce(`Hint: ${hint.hint}`);
   }
 
-  // ---- 5. Error ----
+  // ---- Error ----
   function showError(code: string) {
     const copy = ERROR_COPY[code] ?? FALLBACK_ERROR;
     const node = frame({
@@ -576,7 +504,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
         [
           btn('Close', close),
           copy.retry && lastReq
-            ? btn('Try again', () => lastReq && void run(lastReq), 'primary', 'refresh')
+            ? btn('Try again', () => lastReq && void run(lastReq, true), 'primary', 'refresh')
             : null,
         ].filter(Boolean) as Node[],
       ),
@@ -587,9 +515,10 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   }
 
   return {
-    showPrompt,
+    offer,
+    deliver,
     close,
-    isOpen: () => card !== null,
+    isOpen: () => card !== null || pending,
     /** for tests */
     current: () => current,
   };

@@ -15,9 +15,23 @@ import { createVideoTracker, type VideoTracker } from './video';
 import { createWidget, WIDGET_CSS } from './widget';
 
 // Orchestrator: collectors → detector → widget. One instance per tab.
-// Page text is read only after the user says yes, and only to build the preview.
+// Page text is read only when Clippy is about to help: to show the one-time
+// consent preview, or (after opt-in) to build the hint request.
 
 const TICK_MS = 1000;
+
+const SENDS: Partial<Record<PageType, string[]>> = {
+  coding: [
+    'The problem statement and your code',
+    'Your latest test result, time spent and failed runs',
+    'Emails, keys and long numbers are removed first',
+  ],
+  video: [
+    'Video title and channel',
+    'Captions for the part you keep rewinding',
+    'Never comments, history or the full URL',
+  ],
+};
 const RECENT_MAX = 6;
 
 async function main() {
@@ -74,16 +88,20 @@ async function main() {
     onFeedback: (action) => void send({ type: 'feedback', action, pageType }).then(refreshStatus),
     getPreview: () =>
       video ? buildVideoContext(video.info()) : extractContext(document, pageType),
-    request: async ({ mode: hintMode, contextText, reply, previous }) => {
+    allow: async () => {
+      const r = await send({ type: 'setAutoHints', allowed: true });
+      if (r.ok && r.status) status = r.status;
+      return r.ok;
+    },
+    request: async ({ level, contextText, previous }) => {
       const p = problem?.get();
       const r = await send({
         type: 'hintRequest',
         payload: {
-          consent: true,
           host: location.hostname,
           pageType,
           contextText,
-          mode: hintMode,
+          level,
           ...(p
             ? {
                 problem: {
@@ -94,8 +112,7 @@ async function main() {
                 },
               }
             : {}),
-          ...(reply ? { reply } : {}),
-          ...(previous ? { previous } : {}),
+          ...(previous?.length ? { previous } : {}),
         },
       });
       if (r.ok && r.hint) return { ok: true, hint: r.hint };
@@ -103,8 +120,19 @@ async function main() {
     },
   });
 
+  /** Stuck: hint straight away if this site is opted in, else ask once. */
+  const help = (evidence: string[]) => {
+    if (status?.autoHints) void widget.deliver(evidence);
+    else
+      widget.offer({
+        evidence,
+        host: location.hostname.replace(/^www\./, ''),
+        sends: SENDS[pageType] ?? ['Visible text from this page, with sensitive bits removed'],
+      });
+  };
+
   const renderHud = createHud(root, {
-    forcePrompt: () => widget.showPrompt(detector.evaluate(Date.now()).score.evidence),
+    forcePrompt: () => help(detector.evaluate(Date.now()).score.evidence),
     reset: () => {
       detector.reset();
       recent.length = 0;
@@ -199,7 +227,7 @@ async function main() {
     if (!blocked && !solved && !widget.isOpen() && detector.shouldPrompt(now)) {
       const ev = detector.evaluate(now);
       detector.markPrompted(now);
-      widget.showPrompt(ev.score.evidence);
+      help(ev.score.evidence);
       void send({ type: 'struggleDetected', score: ev.score });
     }
 

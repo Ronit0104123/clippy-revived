@@ -6,11 +6,11 @@ import { handleMessage, type HintOutcome, type RouterDeps, type SenderInfo } fro
 const popup: SenderInfo = { fromThisExtension: true, context: 'popup', incognito: false };
 const content: SenderInfo = { ...popup, context: 'content', tabHost: 'leetcode.com' };
 
-const HINT = { questions: ['What is the loop for?'], steps: ['a', 'b', 'c'] };
+const HINT = { hint: 'Check the loop bound.', steps: ['a', 'b'] };
 
 function deps(initial: Partial<Prefs> = {}, outcome: HintOutcome = { ok: true, hint: HINT }) {
   const box = {
-    prefs: { ...DEFAULT_PREFS, ...initial },
+    prefs: { ...DEFAULT_PREFS, autoHosts: ['leetcode.com'], ...initial },
     saves: 0,
     now: 100_000,
     lastSent: null as LastSent | null,
@@ -44,11 +44,10 @@ function deps(initial: Partial<Prefs> = {}, outcome: HintOutcome = { ok: true, h
 const hintMsg = (extra: Record<string, unknown> = {}) => ({
   type: 'hintRequest',
   payload: {
-    consent: true,
     host: 'leetcode.com',
     pageType: 'coding',
     contextText: 'Two Sum',
-    mode: 'first',
+    level: 1,
     ...extra,
   },
 });
@@ -82,7 +81,11 @@ describe('handleMessage', () => {
 
   it('does not let the popup send content-only messages', async () => {
     const { d } = deps();
-    const r = await handleMessage({ type: 'feedback', action: 'no', pageType: 'coding' }, popup, d);
+    const r = await handleMessage(
+      { type: 'feedback', action: 'notNow', pageType: 'coding' },
+      popup,
+      d,
+    );
     expect(r).toEqual({ ok: false, error: 'sender not allowed' });
   });
 
@@ -140,7 +143,7 @@ describe('hint flow', () => {
     expect(JSON.parse(box.sentBodies[0] ?? '')).toEqual({
       pageType: 'coding',
       contextText: 'Two Sum',
-      mode: 'first',
+      level: 1,
     });
   });
 
@@ -151,10 +154,31 @@ describe('hint flow', () => {
     expect(box.sentBodies).toHaveLength(0);
   });
 
-  it('requires consent: true', async () => {
-    const { d, box } = deps();
-    expect((await handleMessage(hintMsg({ consent: false }), content, d)).ok).toBe(false);
+  it('refuses unless the site was opted in, whatever the message says', async () => {
+    const { d, box } = deps({ autoHosts: [] });
+    expect(await handleMessage(hintMsg(), content, d)).toEqual({ ok: false, error: 'no_consent' });
+    expect(await handleMessage(hintMsg({ consent: true }), content, d)).toEqual({
+      ok: false,
+      error: 'invalid message',
+    });
     expect(box.sentBodies).toHaveLength(0);
+  });
+
+  it('content can opt in only its own tab host', async () => {
+    const { d, box } = deps({ autoHosts: [] });
+    await handleMessage({ type: 'setAutoHints', host: 'evil.com', allowed: true }, content, d);
+    expect(box.prefs.autoHosts).toEqual(['leetcode.com']);
+    await handleMessage({ type: 'setAutoHints', host: 'leetcode.com', allowed: false }, popup, d);
+    expect(box.prefs.autoHosts).toEqual([]);
+  });
+
+  it('forwards earlier hints for higher levels', async () => {
+    const { d, box } = deps();
+    await handleMessage(hintMsg({ level: 2, previous: ['Check the loop bound.'] }), content, d);
+    expect(JSON.parse(box.sentBodies[0] ?? '')).toMatchObject({
+      level: 2,
+      previous: ['Check the loop bound.'],
+    });
   });
 
   it('refuses when off, snoozed or suppressed', async () => {

@@ -21,6 +21,7 @@ describe('parsePrefs', () => {
       scale: { coding: 1, article: 1, video: 1, generic: 1 },
       sensitivity: 1,
       practiceMode: 'practice',
+      autoHosts: [],
     });
   });
 
@@ -58,22 +59,22 @@ describe('snooze / suppression', () => {
 });
 
 describe('calibration', () => {
-  it('no raises, yes lowers, other actions keep', () => {
-    expect(nextScale(1, 'no')).toBe(1.1);
-    expect(nextScale(1, 'yes')).toBe(0.95);
+  it('too early raises, helpful lowers, other actions keep', () => {
+    expect(nextScale(1, 'notNow')).toBe(1.1);
+    expect(nextScale(1, 'helpful')).toBe(0.95);
     expect(nextScale(1, 'snooze')).toBe(1);
   });
 
   it('is clamped to [0.8, 1.6]', () => {
     let s = 1;
-    for (let i = 0; i < 50; i++) s = nextScale(s, 'no');
+    for (let i = 0; i < 50; i++) s = nextScale(s, 'notNow');
     expect(s).toBe(1.6);
-    for (let i = 0; i < 50; i++) s = nextScale(s, 'yes');
+    for (let i = 0; i < 50; i++) s = nextScale(s, 'helpful');
     expect(s).toBe(0.8);
   });
 
   it('feedback changes only that page type', () => {
-    const p = applyFeedback(DEFAULT_PREFS, 'no', host, 'video', 0);
+    const p = applyFeedback(DEFAULT_PREFS, 'notNow', host, 'video', 0);
     expect(p.scale).toEqual({ coding: 1, article: 1, video: 1.1, generic: 1 });
   });
 });

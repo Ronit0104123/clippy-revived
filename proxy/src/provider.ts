@@ -21,9 +21,9 @@ const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 const JSON_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['questions', 'steps'],
+  required: ['hint', 'steps'],
   properties: {
-    questions: { type: 'array', items: { type: 'string' } },
+    hint: { type: 'string' },
     steps: { type: 'array', items: { type: 'string' } },
   },
 };
@@ -38,8 +38,8 @@ export function normalise(raw: unknown): HintResponse {
       .filter(Boolean)
       .slice(0, max);
   const parsed = HintResponseSchema.safeParse({
-    questions: clean(obj.questions, 2),
-    steps: clean(obj.steps, 5),
+    hint: typeof obj.hint === 'string' ? obj.hint.trim().slice(0, 600) : '',
+    steps: clean(obj.steps, 4),
   });
   if (!parsed.success) throw new ProviderError('model returned an unusable shape', 502);
   return parsed.data;

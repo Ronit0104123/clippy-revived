@@ -28,11 +28,11 @@ const lastSent: LastSent = {
   at: NOW,
   host: 'leetcode.com',
   pageType: 'coding',
-  mode: 'first',
+  level: 1,
   body: JSON.stringify({
     pageType: 'coding',
     contextText: 'Title: Two Sum\n<img src=x onerror=alert(1)>',
-    mode: 'first',
+    level: 1,
   }),
 };
 

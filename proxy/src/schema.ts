@@ -7,8 +7,8 @@ export const MAX_CONTEXT_CHARS = 4000;
 const text = z.string().min(1).max(500);
 
 export const HintResponseSchema = z.strictObject({
-  questions: z.array(text).min(1).max(2),
-  steps: z.array(text).min(3).max(5),
+  hint: z.string().min(1).max(600),
+  steps: z.array(text).min(2).max(4),
 });
 export type HintResponse = z.infer<typeof HintResponseSchema>;
 
@@ -28,8 +28,7 @@ export const ProxyRequestSchema = z.strictObject({
   pageType: z.enum(['coding', 'article', 'video', 'generic']),
   contextText: z.string().min(1).max(MAX_CONTEXT_CHARS),
   problem: ProblemContextSchema.optional(),
-  mode: z.enum(['first', 'bigger', 'reply']),
-  reply: z.string().min(1).max(500).optional(),
-  previous: HintResponseSchema.optional(),
+  level: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  previous: z.array(z.string().min(1).max(600)).max(2).optional(),
 });
 export type ProxyRequest = z.infer<typeof ProxyRequestSchema>;

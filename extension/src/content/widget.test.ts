@@ -4,7 +4,7 @@ import type { HintResponse } from '../shared/messages';
 import { createWidget, type HintCall, type WidgetHandlers } from './widget';
 
 const HINT: HintResponse = {
-  questions: ['What does your loop compare?', 'Can a map help?'],
+  hint: 'Your inner loop rescans the array for every i; you only need to know if target - x was seen.',
   steps: ['Write the brute force first', '<img src=x onerror=alert(1)>', 'Store each value'],
 };
 
@@ -18,6 +18,7 @@ beforeEach(() => {
 function setup(results: HintCall[] = [{ ok: true, hint: HINT }]) {
   const onFeedback = vi.fn();
   const request = vi.fn(async () => results.shift() ?? { ok: true as const, hint: HINT });
+  const allow = vi.fn(async () => true);
   const h: WidgetHandlers = {
     onFeedback,
     getPreview: () => ({
@@ -26,9 +27,10 @@ function setup(results: HintCall[] = [{ ok: true, hint: HINT }]) {
       redactions: 1,
     }),
     request,
+    allow,
   };
   const w = createWidget(root, h);
-  return { w, onFeedback, request };
+  return { w, onFeedback, request, allow };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -38,120 +40,119 @@ const button = (name: string | RegExp) =>
   )!;
 const title = () => root.querySelector('h2')?.textContent;
 
-describe('consent flow', () => {
-  it('asks first, sends nothing until Yes + Send', async () => {
-    const { w, request } = setup();
-    w.showPrompt(['3 failed runs']);
-    expect(title()).toBe('Looks tricky. Want help?');
-    expect(root.querySelector('[role="dialog"]')?.getAttribute('aria-labelledby')).toBeTruthy();
-    expect(document.activeElement?.textContent).toBe('Yes, help me'); // not the close button
-    expect(request).not.toHaveBeenCalled();
+const OFFER = { evidence: ['3 failed runs'], host: 'leetcode.com', sends: ['Your code'] };
+const CTX = 'Title: Two Sum\nCode:\nfor (...)';
 
-    button('Yes, help me').click();
-    expect(title()).toBe('Review what will be sent');
+describe('first time on a site', () => {
+  it('asks once, sends nothing until the user turns hints on', async () => {
+    const { w, request, allow } = setup();
+    w.offer(OFFER);
+    expect(title()).toBe('Stuck? Clippy can jump in');
+    expect(root.querySelector('[role="dialog"]')?.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe('Turn on and show hint');
+    expect(root.textContent).toContain('Your code');
     const preview = root.querySelector('[data-testid="preview"]')!;
-    expect(preview.textContent).toContain('Two Sum');
     expect(preview.querySelector('pre.code')?.textContent).toBe('for (...)');
     expect(root.textContent).toContain('1 item removed');
     expect(request).not.toHaveBeenCalled();
 
-    button('Send').click();
+    button('Turn on and show hint').click();
     await flush();
-    expect(request).toHaveBeenCalledWith({
-      mode: 'first',
-      contextText: 'Title: Two Sum\nCode:\nfor (...)',
-    });
-    expect(title()).toBe("Here's a nudge");
+    expect(allow).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith({ level: 1, contextText: CTX });
+    expect(title()).toBe("Here's what to look at");
   });
 
-  it('renders model text as text only', async () => {
-    const { w } = setup();
-    w.showPrompt([]);
-    button('Yes, help me').click();
-    button('Send').click();
+  it('does not send if the opt-in could not be saved', async () => {
+    const { w, request, allow } = setup();
+    allow.mockResolvedValueOnce(false);
+    w.offer(OFFER);
+    button('Turn on and show hint').click();
     await flush();
-    expect(root.querySelector('img')).toBeNull();
-    const steps = [...root.querySelectorAll('ol.steps li')].map((li) => li.textContent);
-    // steps can be ticked off
-    const box = root.querySelector<HTMLInputElement>('ol.steps input')!;
-    box.click();
-    expect(box.closest('li')?.classList.contains('done')).toBe(true);
-    expect(steps).toEqual(HINT.steps);
-    const chips = [...root.querySelectorAll('.chip')].map((c) => c.textContent);
-    expect(chips).toEqual(HINT.questions);
+    expect(request).not.toHaveBeenCalled();
   });
 
-  it('No thanks records feedback and closes', () => {
-    const { w, onFeedback } = setup();
-    w.showPrompt([]);
-    button('No thanks').click();
-    expect(onFeedback).toHaveBeenCalledWith('no');
-    expect(w.isOpen()).toBe(false);
-  });
-
-  it('Escape dismisses the prompt', () => {
-    const { w, onFeedback } = setup();
-    w.showPrompt([]);
-    root
-      .querySelector('.card')!
-      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(onFeedback).toHaveBeenCalledWith('no');
-    expect(w.isOpen()).toBe(false);
-  });
-
-  it('Cancel on the preview sends nothing', () => {
-    const { w, request } = setup();
-    w.showPrompt([]);
-    button('Yes, help me').click();
-    button('Cancel').click();
+  it('Not now records feedback and closes', () => {
+    const { w, onFeedback, request } = setup();
+    w.offer(OFFER);
+    button('Not now').click();
+    expect(onFeedback).toHaveBeenCalledWith('notNow');
     expect(request).not.toHaveBeenCalled();
     expect(w.isOpen()).toBe(false);
   });
 
-  it('answering a question sends a reply with the chosen question', async () => {
+  it('Escape dismisses the offer', () => {
+    const { w, onFeedback } = setup();
+    w.offer(OFFER);
+    root
+      .querySelector('.card')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(onFeedback).toHaveBeenCalledWith('notNow');
+    expect(w.isOpen()).toBe(false);
+  });
+});
+
+describe('opted-in site', () => {
+  it('fetches first, then shows the hint directly', async () => {
     const { w, request } = setup();
-    w.showPrompt([]);
-    button('Yes, help me').click();
-    button('Send').click();
-    await flush();
-    button('Can a map help?').click();
-    const ta = root.querySelector('textarea')!;
-    ta.value = 'Yes, value to index';
-    ta.dispatchEvent(new Event('input'));
-    button('Send answer').click();
-    await flush();
-    expect(request).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        mode: 'reply',
-        reply: 'Q: Can a map help?\nA: Yes, value to index',
-        previous: HINT,
-      }),
-    );
+    const done = w.deliver(['22 min on an Easy']);
+    expect(w.isOpen()).toBe(true); // in flight: don't trigger again
+    expect(root.querySelector('.card')).toBeNull(); // no empty card while loading
+    await done;
+    expect(request).toHaveBeenCalledWith({ level: 1, contextText: CTX });
+    expect(root.querySelector('[data-testid="hint"]')?.textContent).toBe(HINT.hint);
+    expect(root.textContent).toContain('22 min on an Easy');
   });
 
-  it('bigger hint includes the previous hint', async () => {
-    const { w, request } = setup();
-    w.showPrompt([]);
-    button('Yes, help me').click();
-    button('Send').click();
+  it('renders model text as text only', async () => {
+    const { w } = setup();
+    await w.deliver([]);
+    expect(root.querySelector('img')).toBeNull();
+    const steps = [...root.querySelectorAll('ol.steps li')].map((li) => li.textContent);
+    expect(steps).toEqual(HINT.steps);
+    const box = root.querySelector<HTMLInputElement>('ol.steps input')!;
+    box.click();
+    expect(box.closest('li')?.classList.contains('done')).toBe(true);
+  });
+
+  it('climbs the ladder and passes earlier hints along', async () => {
+    const { w, request, onFeedback } = setup();
+    await w.deliver([]);
+    button('Show the approach').click();
     await flush();
-    button('Bigger hint').click();
+    expect(onFeedback).toHaveBeenCalledWith('biggerHint');
+    expect(request).toHaveBeenLastCalledWith({ level: 2, contextText: CTX, previous: [HINT.hint] });
+    expect(title()).toBe('Approach');
+    button('Walk me through it').click();
     await flush();
-    expect(request).toHaveBeenLastCalledWith(
-      expect.objectContaining({ mode: 'bigger', previous: HINT }),
-    );
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ level: 3 }));
+    expect(title()).toBe('Walkthrough');
+    expect(
+      [...root.querySelectorAll('button')].some((b) => /Walk me/.test(b.textContent ?? '')),
+    ).toBe(false);
+  });
+
+  it.each([
+    ['Got it', 'helpful'],
+    ['Too early', 'notNow'],
+    ['Not helpful', 'notHelpful'],
+    ['Snooze 30 min', 'snooze'],
+  ])('%s records %s and closes', async (label, action) => {
+    const { w, onFeedback } = setup();
+    await w.deliver([]);
+    button(label).click();
+    expect(onFeedback).toHaveBeenCalledWith(action);
+    expect(w.isOpen()).toBe(false);
   });
 
   it.each([
     ['rate_limited', 'Too many requests', true],
     ['network', "Couldn't reach the helper", true],
     ['not_configured', 'Helper is not connected', false],
+    ['no_consent', 'Hints are off for this site', false],
   ])('error %s has its own state', async (code, heading, canRetry) => {
     const { w, request } = setup([{ ok: false, error: code }]);
-    w.showPrompt([]);
-    button('Yes, help me').click();
-    button('Send').click();
-    await flush();
+    await w.deliver([]);
     expect(title()).toBe(heading);
     expect(root.querySelector('[role="alertdialog"]')).not.toBeNull();
     const retry = [...root.querySelectorAll('button')].find((b) => b.textContent === 'Try again');
@@ -160,15 +161,15 @@ describe('consent flow', () => {
       retry.click();
       await flush();
       expect(request).toHaveBeenCalledTimes(2);
-      expect(title()).toBe("Here's a nudge");
+      expect(title()).toBe("Here's what to look at");
     }
   });
 });
 
 describe('minimize', () => {
-  it('collapses to a pill and restores', () => {
+  it('collapses to a pill and restores', async () => {
     const { w } = setup();
-    w.showPrompt([]);
+    await w.deliver([]);
     root.querySelector<HTMLButtonElement>('[aria-label="Minimize"]')!.click();
     expect(root.querySelector<HTMLElement>('.card')!.hidden).toBe(true);
     const pill = root.querySelector<HTMLButtonElement>('.mini')!;

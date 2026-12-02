@@ -30,11 +30,7 @@ type ProxyCheck =
   | { state: 'done'; reachable: boolean; configured: boolean; url: string };
 
 const SENSITIVITY = ['Less often', 'Balanced', 'More often'] as const;
-const MODE_LABEL = {
-  first: 'First hint',
-  bigger: 'Bigger hint',
-  reply: 'Answer to a question',
-} as const;
+const LEVEL_LABEL = { 1: 'Nudge', 2: 'Approach', 3: 'Walkthrough' } as const;
 const DIFFICULTY_LABEL = { easy: 'Easy', medium: 'Medium', hard: 'Hard' } as const;
 const PRACTICE: Array<[PracticeMode, string, string]> = [
   [
@@ -83,6 +79,11 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     if (status.state !== 'ready' || !host) return;
     notice = null;
     await act({ type: 'setSuppressed', host, suppressed: !on });
+  }
+
+  async function setAuto(h: string, on: boolean) {
+    notice = null;
+    await act({ type: 'setAutoHints', host: h, allowed: on });
   }
 
   async function loadSent() {
@@ -354,6 +355,28 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
             onChange: (v) => void setSite(v),
           }),
         ]),
+        kind === 'builtin' && host
+          ? el('div', { class: 'item' }, [
+              el('span', { class: 'item-icon' }, [icon('bulb', 16)]),
+              el('div', { class: 'item-text' }, [
+                el('p', { class: 'title', text: 'Auto hints' }),
+                el('p', {
+                  class: 'host',
+                  text: s.autoHints
+                    ? 'Hints appear on their own when you are stuck'
+                    : 'Off: Clippy asks before sending anything',
+                }),
+              ]),
+              toggle({
+                id: 'auto-toggle',
+                label: `Auto hints on ${host}`,
+                checked: s.autoHints,
+                disabled: !siteOn,
+                small: true,
+                onChange: (v) => void (host && setAuto(host, v)),
+              }),
+            ])
+          : null,
         s.enabled
           ? el('div', { class: 'item' }, [
               el('span', { class: 'item-icon' }, [icon(s.snoozedUntil ? 'moon' : 'clock', 16)]),
@@ -523,13 +546,13 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
           el('p', { class: 'title', text: 'Nothing has been sent' }),
           el('p', {
             class: 'hint',
-            text: 'Clippy only sends page text after you say yes. The last request will show up here.',
+            text: 'Clippy only sends page text on sites where you turned on hints. The last request will show up here.',
           }),
         ]),
         notice ? el('p', { class: 'hint center', text: notice, attrs: { role: 'status' } }) : null,
       ]);
 
-    let parsed: { contextText?: unknown; reply?: unknown } = {};
+    let parsed: { contextText?: unknown } = {};
     try {
       parsed = JSON.parse(v.body) as typeof parsed;
     } catch {
@@ -540,7 +563,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       el('div', { class: 'card' }, [
         el('div', { class: 'row' }, [
           el('h2', { text: 'Last request' }),
-          el('span', { class: 'chip-label', text: MODE_LABEL[v.mode] }),
+          el('span', { class: 'chip-label', text: LEVEL_LABEL[v.level] }),
         ]),
         el('dl', { class: 'meta' }, [
           el('dt', { text: 'Sent' }),
@@ -552,12 +575,6 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         ]),
       ]),
       contextView(text, { testId: 'sent-text' }),
-      typeof parsed.reply === 'string'
-        ? el('div', { class: 'ctx-section' }, [
-            el('div', { class: 'ctx-head' }, [el('span', { text: 'Your answer' })]),
-            el('div', { class: 'ctx-body', text: parsed.reply }),
-          ])
-        : null,
       el('details', {}, [
         el('summary', { text: 'Full request (exact bytes)' }),
         el('pre', { class: 'raw', text: v.body, attrs: { tabindex: '0' } }),
@@ -668,7 +685,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
             class: 'hint',
             text: learned.length
               ? `Also adjusted from your answers: ${learned.map(([k, v]) => `${PAGE_LABEL[k]} ${v > 1 ? 'less' : 'more'} often`).join(', ')}.`
-              : 'Clippy also adapts a little each time you say yes or no.',
+              : 'Clippy also adapts when you mark a hint helpful or too early.',
           }),
           learned.length
             ? el('div', { class: 'actions' }, [
@@ -684,6 +701,24 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         ],
         'sens-label',
       ),
+      section('bulb', 'Auto hints', [
+        s.autoHosts.length
+          ? el(
+              'ul',
+              { class: 'sites' },
+              s.autoHosts.map((h) =>
+                el('li', {}, [
+                  el('span', { class: 'avatar small', text: initial(h) }),
+                  el('span', { class: 'site-name', text: h }),
+                  btn('Turn off', () => void setAuto(h, false), 'btn small', `auto-${h}`),
+                ]),
+              ),
+            )
+          : el('p', {
+              class: 'hint',
+              text: 'No sites yet. Clippy asks once per site before it sends anything.',
+            }),
+      ]),
       section('slash', 'Blocked sites', [
         s.blockedHosts.length
           ? el(
