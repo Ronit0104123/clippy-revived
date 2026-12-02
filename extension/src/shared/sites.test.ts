@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isBuiltInSite, matchesPattern } from './sites';
+import { contentMatches, isBuiltInSite, matchesPattern } from './sites';
 
 describe('site matching', () => {
   it.each([
@@ -17,5 +17,17 @@ describe('site matching', () => {
   it('rejects malformed input', () => {
     expect(matchesPattern('not a url', 'https://a.com/*')).toBe(false);
     expect(matchesPattern('https://a.com/', 'nonsense')).toBe(false);
+  });
+});
+
+describe('release vs dev matches', () => {
+  it('release builds only run on LeetCode problems and YouTube videos', () => {
+    expect(contentMatches(false)).toEqual([
+      'https://leetcode.com/problems/*',
+      'https://www.youtube.com/watch*',
+    ]);
+  });
+  it('dev builds add local mock pages', () => {
+    expect(contentMatches(true)).toContain('http://localhost/*');
   });
 });
