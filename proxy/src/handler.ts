@@ -2,7 +2,8 @@ import { ProviderError, type LLMProvider, type ProviderName } from './provider';
 import { ProxyRequestSchema } from './schema';
 import type { Limiter } from './ratelimit';
 
-export const MAX_BODY_BYTES = 16_000;
+// Page text 4k + code 6k + run result 1.5k + hints, with JSON escaping and non-ASCII headroom.
+export const MAX_BODY_BYTES = 32_000;
 
 export type Deps = {
   provider: LLMProvider | null;

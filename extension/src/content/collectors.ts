@@ -1,5 +1,6 @@
 import type { PageType } from '../shared/messages';
 import type { Signal } from '../core/signals';
+import { RUN_FAILURE_RE } from '../core/extract';
 import { EDITOR_SELECTOR } from './probes';
 
 // Thin, dumb collectors: turn raw DOM events into Signals. All judgement lives in the
@@ -9,8 +10,6 @@ import { EDITOR_SELECTOR } from './probes';
 export type Collectors = { tick(now: number): void; stop(): void; lastActivity(): number };
 type Emit = (s: Signal) => void;
 
-const FAIL_RE =
-  /^(Wrong Answer|Runtime Error|Time Limit Exceeded|Memory Limit Exceeded|Compile Error|Output Limit Exceeded)\b/;
 const PASS_RE = /^(Accepted)\b/;
 
 export function startCollectors(pageType: PageType, emit: Emit): Collectors {
@@ -53,7 +52,7 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
         for (const n of r.addedNodes) {
           const text = n.textContent?.trim() ?? '';
           if (!text || text.length > 80 || Date.now() - lastResult < 1200) continue;
-          const fail = FAIL_RE.exec(text);
+          const fail = RUN_FAILURE_RE.exec(text);
           if (fail) emit({ kind: 'failedRun', error: fail[1] });
           else if (PASS_RE.test(text)) emit({ kind: 'progress' });
           else continue;

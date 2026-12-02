@@ -4,6 +4,10 @@ import { z } from 'zod';
 // Kept in sync by hand with extension/src/shared/messages.ts (small on purpose).
 
 export const MAX_CONTEXT_CHARS = 4000;
+/** Keep equal to extension/src/shared/messages.ts. */
+export const MAX_CODE_CHARS = 6000;
+export const MAX_RUN_RESULT_CHARS = 1500;
+export const LanguageSchema = z.string().regex(/^[A-Za-z0-9+#._-]{1,30}$/);
 const text = z.string().min(1).max(500);
 
 export const HintResponseSchema = z.strictObject({
@@ -27,6 +31,9 @@ export type ProblemContext = z.infer<typeof ProblemContextSchema>;
 export const ProxyRequestSchema = z.strictObject({
   pageType: z.enum(['coding', 'article', 'video', 'generic']),
   contextText: z.string().min(1).max(MAX_CONTEXT_CHARS),
+  code: z.string().min(1).max(MAX_CODE_CHARS).optional(),
+  language: LanguageSchema.optional(),
+  runResult: z.string().min(1).max(MAX_RUN_RESULT_CHARS).optional(),
   problem: ProblemContextSchema.optional(),
   level: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   previous: z.array(z.string().min(1).max(600)).max(2).optional(),

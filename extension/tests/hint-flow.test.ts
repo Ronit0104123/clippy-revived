@@ -31,7 +31,12 @@ const PAGE = `
   for (let i = 0; i < nums.length; i++) {}
 }</textarea></div>
   <input type="password" value="hunter2">
-  <p>Wrong Answer</p>`;
+  <section>
+    <p>Wrong Answer</p>
+    <div><span>Input</span><pre>nums = [3,3], target = 6</pre></div>
+    <div><span>Output</span><pre>[]</pre></div>
+    <div><span>Expected</span><pre>[0,1]</pre></div>
+  </section>`;
 
 function world(opts: { prefs?: Partial<Prefs>; llm?: LLMProvider['hint']; limit?: boolean } = {}) {
   const box = {
@@ -101,7 +106,7 @@ function world(opts: { prefs?: Partial<Prefs>; llm?: LLMProvider['hint']; limit?
     // jsdom has no layout, so treat everything as visible; form fields are still skipped.
     getPreview: () => extractContext(document, 'coding', { isVisible: () => true }),
     allow: async () => (await bg({ type: 'setAutoHints', allowed: true })).ok,
-    request: async ({ level, contextText, previous }) => {
+    request: async ({ level, contextText, code, language, runResult, previous }) => {
       box.now += 5_000; // past the background cooldown
       const r = await bg({
         type: 'hintRequest',
@@ -109,6 +114,9 @@ function world(opts: { prefs?: Partial<Prefs>; llm?: LLMProvider['hint']; limit?
           host: 'leetcode.com',
           pageType: 'coding',
           contextText,
+          ...(code ? { code } : {}),
+          ...(code && language ? { language } : {}),
+          ...(runResult ? { runResult } : {}),
           level,
           problem: { difficulty: 'easy', minutes: 24, failedRuns: 4, practiceMode: 'practice' },
           ...(previous?.length ? { previous } : {}),
@@ -164,14 +172,33 @@ describe('what leaves the browser', () => {
     const w = world({ prefs: { autoHosts: ['leetcode.com'] } });
     await w.stuck();
     const wire = JSON.parse(w.box.wire[0]!.body) as Record<string, unknown>;
-    expect(Object.keys(wire).sort()).toEqual(['contextText', 'level', 'pageType', 'problem']);
+    expect(Object.keys(wire).sort()).toEqual([
+      'code',
+      'contextText',
+      'level',
+      'pageType',
+      'problem',
+      'runResult',
+    ]);
     const text = String(wire.contextText);
-    expect(text).toContain('function twoSum');
-    expect(text).toContain('Wrong Answer');
-    expect(text).toContain('[email]');
-    expect(text).toContain('[secret]');
+    const code = String(wire.code);
+    const runResult = String(wire.runResult);
+    // Three separate pieces: problem text, numbered code, and the failing run.
+    expect(text).toContain('Return the indices');
+    expect(text).not.toContain('function twoSum');
+    expect(text).not.toContain('Wrong Answer');
+    expect(code).toBe(
+      [
+        '1: function twoSum(nums, target) {',
+        '2:   // mail [email], token [secret]',
+        '3:   for (let i = 0; i < nums.length; i++) {}',
+        '4: }',
+      ].join('\n'),
+    );
+    expect(runResult).toContain('Wrong Answer');
+    expect(runResult).toContain('Expected\n[0,1]');
     for (const leaked of ['alice@example.com', 'sk-abcdefghij', 'hunter2', 'leetcode.com'])
-      expect(text).not.toContain(leaked);
+      for (const part of [text, code, runResult]) expect(part).not.toContain(leaked);
     // The popup's "What was sent" holds the exact same bytes.
     expect(w.box.lastSent?.body).toBe(w.box.wire[0]!.body);
   });

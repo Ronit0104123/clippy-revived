@@ -12,14 +12,19 @@ const LABEL: Record<string, string> = {
   'id-number': 'ID removed',
 };
 
-export type ContextParts = { title: string | null; page: string; code: string | null };
+export type ContextParts = { title: string | null; page: string };
+
+/** Everything that is (or was) sent for a hint, as separate pieces. */
+export type ContextInput = {
+  contextText: string;
+  code?: string | undefined;
+  language?: string | undefined;
+  runResult?: string | undefined;
+};
 
 export function splitContext(text: string): ContextParts {
-  const codeAt = text.indexOf('\nCode:\n');
-  const head = codeAt >= 0 ? text.slice(0, codeAt) : text;
-  const code = codeAt >= 0 ? text.slice(codeAt + '\nCode:\n'.length) : null;
-  const m = /^Title: (.*)\n?/.exec(head);
-  return { title: m?.[1] ?? null, page: m ? head.slice(m[0].length) : head, code };
+  const m = /^Title: (.*)\n?/.exec(text);
+  return { title: m?.[1] ?? null, page: m ? text.slice(m[0].length) : text };
 }
 
 /** Text with redaction tokens shown as small labels. */
@@ -41,8 +46,8 @@ export function richText(text: string): Node[] {
 
 const count = (s: string) => `${s.length.toLocaleString()} chars`;
 
-export function contextView(text: string, opts: { testId?: string } = {}): HTMLElement {
-  const { title, page, code } = splitContext(text);
+export function contextView(input: ContextInput, opts: { testId?: string } = {}): HTMLElement {
+  const { title, page } = splitContext(input.contextText);
   const section = (label: string, body: HTMLElement, chars: string) =>
     el('div', { class: 'ctx-section' }, [
       el('div', { class: 'ctx-head' }, [
@@ -59,15 +64,26 @@ export function contextView(text: string, opts: { testId?: string } = {}): HTMLE
   );
   return el('div', { class: 'ctx', attrs: opts.testId ? { 'data-testid': opts.testId } : {} }, [
     section('From the page', pageBody, count((title ?? '') + page)),
-    code !== null
+    input.runResult
       ? section(
-          'Your code',
+          'Latest run result',
+          el(
+            'pre',
+            { class: 'ctx-body', attrs: { tabindex: '0', 'aria-label': 'Latest run result' } },
+            richText(input.runResult),
+          ),
+          count(input.runResult),
+        )
+      : null,
+    input.code
+      ? section(
+          input.language ? `Your code (${input.language})` : 'Your code',
           el(
             'pre',
             { class: 'ctx-body code', attrs: { tabindex: '0', 'aria-label': 'Code' } },
-            richText(code),
+            richText(input.code),
           ),
-          count(code),
+          count(input.code),
         )
       : null,
   ]);

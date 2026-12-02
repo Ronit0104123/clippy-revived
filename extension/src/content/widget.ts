@@ -1,4 +1,4 @@
-import type { Extracted } from '../core/extract';
+import { type Extracted, extractedChars } from '../core/extract';
 import type { FeedbackAction, HintLevel, HintResponse } from '../shared/messages';
 import { contextView } from '../ui/context-view';
 import { el } from '../ui/dom';
@@ -14,7 +14,15 @@ import { CONTEXT_CSS, TOKENS, TOKENS_DARK } from '../ui/tokens';
 
 export type HintCall = { ok: true; hint: HintResponse } | { ok: false; error: string };
 
-export type HintReq = { level: HintLevel; contextText: string; previous?: string[] };
+/** What one hint request carries: the page text, plus the code and run result when there are any. */
+export type HintReq = {
+  level: HintLevel;
+  contextText: string;
+  code?: string;
+  language?: string;
+  runResult?: string;
+  previous?: string[];
+};
 
 export type WidgetHandlers = {
   onFeedback: (action: FeedbackAction) => void;
@@ -196,7 +204,10 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
 
   let card: HTMLElement | null = null;
   let pending = false;
-  let contextText = '';
+  /** The page, code and run result as they were when this hint started. */
+  let sending: Pick<HintReq, 'contextText' | 'code' | 'language' | 'runResult'> = {
+    contextText: '',
+  };
   let reason = '';
   let given: string[] = [];
   let current: HintResponse | undefined;
@@ -323,9 +334,20 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
       then();
     };
 
-  function start(evidence: string[]) {
+  /** Read the page again: the user may have edited their code or run it since the last hint. */
+  function snapshot() {
     const ex = h.getPreview();
-    contextText = ex.text;
+    sending = {
+      contextText: ex.text,
+      ...(ex.code ? { code: ex.code } : {}),
+      ...(ex.code && ex.language ? { language: ex.language } : {}),
+      ...(ex.runResult ? { runResult: ex.runResult } : {}),
+    };
+    return ex;
+  }
+
+  function start(evidence: string[]) {
+    const ex = snapshot();
     reason = evidence.slice(0, 2).join(' · ');
     given = [];
     current = undefined;
@@ -336,7 +358,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   function offer(o: { evidence: string[]; host: string; sends: string[] }) {
     const ex = start(o.evidence);
     const notes = [
-      `${ex.text.length.toLocaleString()} characters`,
+      `${extractedChars(ex).toLocaleString()} characters`,
       ex.redactions
         ? `${ex.redactions} item${ex.redactions > 1 ? 's' : ''} removed`
         : 'nothing sensitive found',
@@ -344,7 +366,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     const allow = async () => {
       if (!(await h.allow())) return showError('network');
       h.onFeedback('helpful');
-      await run({ level: 1, contextText }, true);
+      await run({ level: 1, ...sending }, true);
     };
     show(
       frame({
@@ -367,7 +389,15 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
           ]),
           el('details', { class: 'peek' }, [
             el('summary', { text: `See the exact text (${notes})` }),
-            contextView(ex.text, { testId: 'preview' }),
+            contextView(
+              {
+                contextText: ex.text,
+                code: ex.code,
+                language: ex.language,
+                runResult: ex.runResult,
+              },
+              { testId: 'preview' },
+            ),
           ]),
         ],
         footer: el('div', {}, [
@@ -389,7 +419,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     start(evidence);
     pending = true;
     try {
-      await run({ level: 1, contextText }, false);
+      await run({ level: 1, ...sending }, false);
     } finally {
       pending = false;
     }
@@ -464,7 +494,8 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
                     LEVELS[level].next,
                     () => {
                       h.onFeedback('biggerHint');
-                      void run({ level: next, contextText, previous: given }, true);
+                      snapshot();
+                      void run({ level: next, ...sending, previous: given }, true);
                     },
                     'primary',
                     'bulb',

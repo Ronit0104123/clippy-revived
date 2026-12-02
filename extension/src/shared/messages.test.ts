@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   HintRequestSchema,
   HintResponseSchema,
+  MAX_CODE_CHARS,
   MAX_CONTEXT_CHARS,
+  MAX_RUN_RESULT_CHARS,
   MessageSchema,
 } from './messages';
 
@@ -72,6 +74,33 @@ describe('HintRequestSchema', () => {
     const tooLong = { ...validHint, contextText: 'a'.repeat(MAX_CONTEXT_CHARS + 1) };
     expect(HintRequestSchema.safeParse(ok).success).toBe(true);
     expect(HintRequestSchema.safeParse(tooLong).success).toBe(false);
+  });
+
+  it('accepts code, language and run result within their own caps', () => {
+    const full = {
+      ...validHint,
+      code: 'a'.repeat(MAX_CODE_CHARS),
+      language: 'c++',
+      runResult: 'b'.repeat(MAX_RUN_RESULT_CHARS),
+    };
+    expect(HintRequestSchema.safeParse(full).success).toBe(true);
+    // The page text cap is independent of the code cap.
+    expect(MAX_CODE_CHARS).toBeGreaterThan(MAX_CONTEXT_CHARS);
+  });
+
+  it.each([
+    ['code too long', { code: 'a'.repeat(MAX_CODE_CHARS + 1) }],
+    ['empty code', { code: '' }],
+    ['run result too long', { runResult: 'a'.repeat(MAX_RUN_RESULT_CHARS + 1) }],
+    ['language with spaces', { code: '1: x', language: 'python please' }],
+    ['language too long', { code: '1: x', language: 'a'.repeat(31) }],
+    ['language with a tag', { code: '1: x', language: '<user_code>' }],
+  ])('rejects %s', (_label, extra) => {
+    expect(HintRequestSchema.safeParse({ ...validHint, ...extra }).success).toBe(false);
+  });
+
+  it('still accepts a request with no code (video pages)', () => {
+    expect(HintRequestSchema.safeParse({ ...validHint, pageType: 'video' }).success).toBe(true);
   });
 
   it('rejects empty context', () => {

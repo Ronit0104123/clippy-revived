@@ -604,13 +604,19 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         notice ? el('p', { class: 'hint center', text: notice, attrs: { role: 'status' } }) : null,
       ]);
 
-    let parsed: { contextText?: unknown } = {};
+    let parsed: Record<string, unknown> = {};
     try {
       parsed = JSON.parse(v.body) as typeof parsed;
     } catch {
       /* shown raw below */
     }
-    const text = typeof parsed.contextText === 'string' ? parsed.contextText : v.body;
+    const str = (k: string) => (typeof parsed[k] === 'string' ? (parsed[k] as string) : undefined);
+    const shown = {
+      contextText: str('contextText') ?? v.body,
+      code: str('code'),
+      language: str('language'),
+      runResult: str('runResult'),
+    };
     return panel('sent', [
       el('div', { class: 'card' }, [
         el('div', { class: 'row' }, [
@@ -626,7 +632,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
           el('dd', { text: PAGE_LABEL[v.pageType] }),
         ]),
       ]),
-      contextView(text, { testId: 'sent-text' }),
+      contextView(shown, { testId: 'sent-text' }),
       el('details', {}, [
         el('summary', { text: 'Full request (exact bytes)' }),
         el('pre', { class: 'raw', text: v.body, attrs: { tabindex: '0' } }),

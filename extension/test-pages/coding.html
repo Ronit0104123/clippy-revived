@@ -76,7 +76,7 @@
       <p><b>Mock rule:</b> "Run" fails unless the code contains <code>seen.get(</code>.</p>
     </div>
     <div class="ide">
-      <div data-clippy-editor style="flex: 1; display: flex">
+      <div data-clippy-editor data-clippy-language="javascript" style="flex: 1; display: flex">
         <textarea id="code" spellcheck="false">
 function twoSum(nums, target) {
   for (let i = 0; i < nums.length; i++) {
@@ -90,10 +90,25 @@ function twoSum(nums, target) {
     <script>
       document.getElementById('run').addEventListener('click', () => {
         const ok = document.getElementById('code').value.includes('seen.get(');
+        const results = document.getElementById('results');
+        results.replaceChildren();
+        // The status goes in on its own, like the real page, so Clippy sees it as a result.
         const d = document.createElement('div');
         d.className = ok ? 'good' : 'bad';
         d.textContent = ok ? 'Accepted' : 'Wrong Answer';
-        document.getElementById('results').prepend(d);
+        results.append(d);
+        if (ok) return;
+        const detail = document.createElement('div');
+        for (const [label, value] of [
+          ['Input', 'nums = [2,7,11,15], target = 9'],
+          ['Output', '[]'],
+          ['Expected', '[0,1]'],
+        ]) {
+          const row = document.createElement('p');
+          row.textContent = label + ': ' + value;
+          detail.append(row);
+        }
+        results.append(detail);
       });
     </script>
   </body>

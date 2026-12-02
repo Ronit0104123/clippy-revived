@@ -28,8 +28,9 @@ const TICK_MS = 1000;
 
 const SENDS: Partial<Record<PageType, string[]>> = {
   coding: [
-    'The problem statement and your code',
-    'Your latest test result, time spent and failed runs',
+    'The problem statement',
+    'Your code, with line numbers',
+    'Your latest failing test result, time spent and failed runs',
     'Emails, keys and long numbers are removed first',
   ],
   video: [
@@ -99,7 +100,7 @@ async function main() {
       if (r.ok && r.status) status = r.status;
       return r.ok;
     },
-    request: async ({ level, contextText, previous }) => {
+    request: async ({ level, contextText, code, language, runResult, previous }) => {
       const p = problem?.get();
       const r = await send({
         type: 'hintRequest',
@@ -107,6 +108,9 @@ async function main() {
           host: location.hostname,
           pageType,
           contextText,
+          ...(code ? { code } : {}),
+          ...(code && language ? { language } : {}),
+          ...(runResult ? { runResult } : {}),
           level,
           ...(p
             ? {

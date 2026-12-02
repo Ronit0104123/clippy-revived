@@ -64,16 +64,24 @@ proxy/src/     The Worker: request validation, rate limit, prompt, router, Gemin
 
 ### 2. Getting a hint
 
-1. `core/extract.ts` builds the text: on LeetCode, visible problem text + editor code; on
-   YouTube, title, channel, the re-watched range and its captions (`buildVideoContext`).
-   `core/redact.ts` removes emails, card numbers and keys.
+1. `core/extract.ts` builds the request. On LeetCode it returns three separate pieces:
+   `text` (the visible problem page), `code` (the editor contents, one line at a time,
+   redacted and then numbered `7: ...`; capped at `MAX_CODE_CHARS` = 6,000) and `runResult`
+   (the panel around the latest "Wrong Answer"/"Runtime Error" line: input, output, expected,
+   error; capped at 1,500). Monaco only renders the lines in view, so the real numbers are
+   read from its gutter and gaps show as `…`. On YouTube, title, channel, the re-watched range
+   and its captions (`buildVideoContext`). `core/redact.ts` removes emails, card numbers and
+   keys, always before numbering.
 2. The content script sends a `hintRequest` with a `level` (1 nudge, 2 approach,
    3 walkthrough) and the earlier hints, so the next level doesn't repeat them.
 3. `background/router.ts` checks it (right sender, right host, not paused, **site in the
    stored `autoHosts` list**, cooldown), stores a copy for the popup's _What was sent_ tab,
    and calls `background/proxy.ts`.
 4. The Worker (`proxy/src/handler.ts`) validates, rate-limits, builds the prompt
-   (`prompt.ts`, page text fenced off as untrusted data) and calls Gemini (`provider.ts`).
+   (`prompt.ts`; page text, code, run result and earlier hints each sit in their own fenced
+   block, `<page_text>`, `<user_code>`, `<run_result>`, `<previous_hints>`, marked as untrusted
+   data) and calls Gemini (`provider.ts`). For code the prompt tells the model to trace the
+   code against the failing case, name the line, and say so when the code is correct.
 5. The reply is validated on the Worker **and** in the background, then the card renders
    it with `textContent` only.
 
@@ -96,16 +104,16 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
 
 ## Where to make common changes
 
-| I want to…                    | Change                                                                                                                       |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Make Clippy ask sooner/later  | `CONFIGS.coding` in `core/detector.ts`, or `BUDGET_MIN` in `core/leetcode.ts`                                                |
-| Detect a new kind of struggle | Add a `Signal` in `core/signals.ts`, emit it in `content/collectors.ts`, score it in `core/detector.ts`                      |
-| Add a setting                 | `core/prefs.ts` (stored shape) → a message in `shared/messages.ts` → a case in `background/router.ts` → UI in `popup/app.ts` |
-| Change what is sent           | `core/extract.ts` and `core/redact.ts` (both have tests)                                                                     |
-| Change the hint style         | `proxy/src/prompt.ts`                                                                                                        |
-| Swap the LLM provider         | `proxy/src/provider.ts` (implement `LLMProvider`)                                                                            |
-| Tune YouTube                  | Rewind rules in `CONFIGS.video` (`core/detector.ts`); what is sent in `buildVideoContext` (`core/extract.ts`)                |
-| Support another site          | Add its URL to `shared/sites.ts`, a classifier rule in `core/classifier.ts`, and collectors for its DOM                      |
+| I want to…                    | Change                                                                                                                        |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Make Clippy ask sooner/later  | `CONFIGS.coding` in `core/detector.ts`, or `BUDGET_MIN` in `core/leetcode.ts`                                                 |
+| Detect a new kind of struggle | Add a `Signal` in `core/signals.ts`, emit it in `content/collectors.ts`, score it in `core/detector.ts`                       |
+| Add a setting                 | `core/prefs.ts` (stored shape) → a message in `shared/messages.ts` → a case in `background/router.ts` → UI in `popup/app.ts`  |
+| Change what is sent           | `core/extract.ts` and `core/redact.ts` (both have tests); new fields go in `shared/messages.ts` **and** `proxy/src/schema.ts` |
+| Change the hint style         | `proxy/src/prompt.ts`                                                                                                         |
+| Swap the LLM provider         | `proxy/src/provider.ts` (implement `LLMProvider`)                                                                             |
+| Tune YouTube                  | Rewind rules in `CONFIGS.video` (`core/detector.ts`); what is sent in `buildVideoContext` (`core/extract.ts`)                 |
+| Support another site          | Add its URL to `shared/sites.ts`, a classifier rule in `core/classifier.ts`, and collectors for its DOM                       |
 
 ## Rules the code follows
 
