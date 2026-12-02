@@ -3,3 +3,4 @@ dist
 build
 .wrangler
 package-lock.json
+*.webm

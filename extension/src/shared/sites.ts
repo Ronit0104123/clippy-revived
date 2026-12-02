@@ -1,11 +1,15 @@
-// Where Clippy runs (also used by the manifest): LeetCode problems, YouTube videos,
-// plus local mock pages for development.
-export const CONTENT_MATCHES = [
-  'https://leetcode.com/problems/*',
-  'https://www.youtube.com/watch*',
-  'http://localhost/*',
-  'http://127.0.0.1/*',
-];
+// Where Clippy runs (also used by the manifest): LeetCode problems and YouTube videos.
+// Local mock pages are added only in development builds, never in a release.
+export const SITE_MATCHES = ['https://leetcode.com/problems/*', 'https://www.youtube.com/watch*'];
+export const DEV_MATCHES = ['http://localhost/*', 'http://127.0.0.1/*'];
+
+export const contentMatches = (dev: boolean): string[] =>
+  dev ? [...SITE_MATCHES, ...DEV_MATCHES] : [...SITE_MATCHES];
+
+declare const __DEV_SITES__: boolean | undefined;
+export const CONTENT_MATCHES = contentMatches(
+  typeof __DEV_SITES__ === 'boolean' ? __DEV_SITES__ : true,
+);
 
 /** Minimal Chrome match-pattern check: scheme://host/path* (host exact, path prefix/glob). */
 export function matchesPattern(url: string, pattern: string): boolean {

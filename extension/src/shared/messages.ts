@@ -60,6 +60,7 @@ export const HintErrorSchema = z.enum([
   'not_configured',
   'no_consent',
   'network',
+  'timeout',
   'rate_limited',
   'cooldown',
   'bad_response',

@@ -48,6 +48,11 @@ export const ERROR_COPY: Record<string, { title: string; body: string; retry: bo
     body: 'Check your connection and try again.',
     retry: true,
   },
+  timeout: {
+    title: 'The helper took too long',
+    body: 'It is busy right now. Try again in a moment.',
+    retry: true,
+  },
   rate_limited: {
     title: 'Too many requests',
     body: 'Give it a minute, then try again.',
