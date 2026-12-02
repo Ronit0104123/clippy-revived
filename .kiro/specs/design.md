@@ -63,7 +63,10 @@ type HintRequest = {
   // content → background; refused unless host is in prefs.autoHosts (stored opt-in)
   host: string;
   pageType: PageType; // host only — full URL is not sent (minimisation)
-  contextText: string; // filtered, truncated visible text
+  contextText: string; // filtered, truncated visible text (problem page; no editor, no run result)
+  code?: string; // coding pages: editor contents, redacted, every line numbered ("7: ..."), <= 6000 chars
+  language?: string; // editor language id when the editor reports one (e.g. "python")
+  runResult?: string; // coding pages: the latest failing run (input, output, expected, error), <= 1500 chars
   level: 1 | 2 | 3; // nudge → approach → walkthrough
   previous?: string[]; // earlier hints, so the next level doesn't repeat them
 };
@@ -82,7 +85,7 @@ type HintResponse = {
   `{ type: 'hintRequest', payload: HintRequest }`,
   `{ type: 'setAutoHints', allowed }` (host comes from the sender tab),
   `{ type: 'feedback', action: 'helpful' | 'biggerHint' | 'notNow' | 'notHelpful' | 'snooze' | 'neverThisSite' }`
-- background → proxy: `POST { contextText, pageType, level, problem?, previous? }` → `{ hint, steps }`
+- background → proxy: `POST { contextText, code?, language?, runResult?, pageType, level, problem?, previous? }` → `{ hint, steps }`
 
 ## Trust boundaries
 

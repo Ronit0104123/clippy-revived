@@ -197,6 +197,35 @@ describe('popup: what was sent', () => {
     expect(root.textContent).toContain('leetcode.com');
   });
 
+  it('shows the code and run result that were sent as their own sections', async () => {
+    const withCode: LastSent = {
+      ...lastSent,
+      body: JSON.stringify({
+        pageType: 'coding',
+        contextText: 'Title: Two Sum',
+        code: '1: for (;;) {}\n2: <img src=x onerror=alert(1)>',
+        language: 'javascript',
+        runResult: 'Wrong Answer\nExpected: [0,1]',
+        level: 1,
+      }),
+    };
+    const { api } = fake({
+      send: async (m) =>
+        m.type === 'getLastSent'
+          ? { ok: true, lastSent: withCode }
+          : { ok: true, status: statusFor({ ...DEFAULT_PREFS }, 'leetcode.com', NOW) },
+    });
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-sent')!.click();
+    await flush();
+    const view = q('[data-testid="sent-text"]')!;
+    expect(view.querySelector('pre.code')?.textContent).toContain('1: for (;;) {}');
+    expect(view.textContent).toContain('Your code (javascript)');
+    expect(view.textContent).toContain('Latest run result');
+    expect(view.textContent).toContain('Expected: [0,1]');
+    expect(root.querySelector('img')).toBeNull();
+  });
+
   it('clear data empties it', async () => {
     const { api, calls } = fake();
     await mountPopup(root, api).init();

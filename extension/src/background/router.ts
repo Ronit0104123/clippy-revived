@@ -123,6 +123,9 @@ export async function handleMessage(
       const body = JSON.stringify({
         pageType: p.pageType,
         contextText: p.contextText,
+        ...(p.code ? { code: p.code } : {}),
+        ...(p.code && p.language ? { language: p.language } : {}),
+        ...(p.runResult ? { runResult: p.runResult } : {}),
         level: p.level,
         ...(p.problem ? { problem: p.problem } : {}),
         ...(p.previous?.length ? { previous: p.previous } : {}),

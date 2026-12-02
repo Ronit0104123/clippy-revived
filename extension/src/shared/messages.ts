@@ -4,6 +4,12 @@ import { z } from 'zod';
 // Names follow .kiro/specs/design.md. All objects are strict: unknown keys are rejected.
 
 export const MAX_CONTEXT_CHARS = 4000;
+/** The user's code, line-numbered, sent in its own field. Keep equal to proxy/src/schema.ts. */
+export const MAX_CODE_CHARS = 6000;
+/** The latest run result (failing input, expected, actual, error). Keep equal to the proxy. */
+export const MAX_RUN_RESULT_CHARS = 1500;
+/** An editor language id such as "python3" or "c++". Short, no spaces: it goes into a prompt. */
+export const LanguageSchema = z.string().regex(/^[A-Za-z0-9+#._-]{1,30}$/);
 const shortText = z.string().min(1).max(500);
 const host = z.string().min(1).max(253);
 
@@ -48,6 +54,11 @@ export const HintRequestSchema = z.strictObject({
   host,
   pageType: PageTypeSchema,
   contextText: z.string().min(1).max(MAX_CONTEXT_CHARS),
+  /** Coding pages: the editor contents, redacted, every line numbered ("7: ..."). */
+  code: z.string().min(1).max(MAX_CODE_CHARS).optional(),
+  language: LanguageSchema.optional(),
+  /** Coding pages: the latest failing run as shown on the page (input, expected, output, error). */
+  runResult: z.string().min(1).max(MAX_RUN_RESULT_CHARS).optional(),
   problem: ProblemContextSchema.optional(),
   level: HintLevelSchema,
   /** Earlier hints for this problem, so the next level doesn't repeat them. */
@@ -73,7 +84,7 @@ export const LastSentSchema = z.strictObject({
   host,
   pageType: PageTypeSchema,
   level: HintLevelSchema,
-  body: z.string().max(20_000),
+  body: z.string().max(40_000),
 });
 export type LastSent = z.infer<typeof LastSentSchema>;
 

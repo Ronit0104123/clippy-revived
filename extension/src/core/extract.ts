@@ -1,12 +1,26 @@
-import type { PageType } from '../shared/messages';
+import {
+  LanguageSchema,
+  MAX_CODE_CHARS,
+  MAX_RUN_RESULT_CHARS,
+  type PageType,
+} from '../shared/messages';
 import { redact } from './redact';
 
 // Builds the exact text that would be sent, after the user says yes.
 // Reads visible text nodes only; never reads form field values (except the code editor,
 // which is the thing the user is stuck on). Everything is redacted, then truncated.
+//
+// Coding pages produce three separate pieces so the model can tell them apart:
+//   text       the problem page (title, statement), without the editor or the run result
+//   code       the editor contents, redacted, every line numbered ("7: ...")
+//   runResult  the latest failing run as the page shows it (input, expected, output, error)
 
 export const EDITOR_SELECTOR = '.monaco-editor, .cm-editor, .CodeMirror, [data-clippy-editor]';
 export const DEFAULT_MAX_CHARS = 3500;
+
+/** Status line LeetCode shows when a run or submission fails. */
+export const RUN_FAILURE_RE =
+  /^(Wrong Answer|Runtime Error|Time Limit Exceeded|Memory Limit Exceeded|Compile Error|Output Limit Exceeded)\b/;
 
 const SKIP =
   'script, style, noscript, template, svg, canvas, iframe, input, textarea, select, option, ' +
@@ -23,9 +37,29 @@ const BLOCK =
 export type ExtractOptions = {
   isVisible?: (el: Element) => boolean;
   maxChars?: number;
+  maxCodeChars?: number;
+  maxRunResultChars?: number;
 };
 
-export type Extracted = { text: string; truncated: boolean; redactions: number };
+export type Extracted = {
+  text: string;
+  truncated: boolean;
+  redactions: number;
+  /** Editor contents, redacted, each line prefixed with its number. Coding pages only. */
+  code?: string;
+  /** Editor language id when the editor tells us (e.g. "python"). */
+  language?: string;
+  /** The latest failing run, redacted. Coding pages only. */
+  runResult?: string;
+};
+
+/** Everything that would leave the tab for this request, in characters. */
+export const extractedChars = (e: Extracted) =>
+  e.text.length + (e.code?.length ?? 0) + (e.runResult?.length ?? 0);
+
+const TRUNCATED = '…[truncated]';
+const REDACTION_TOKEN = /\[(email|card|secret|phone|id-number)\]/g;
+const countTokens = (s: string) => (s.match(REDACTION_TOKEN) ?? []).length;
 
 export function defaultIsVisible(el: Element): boolean {
   if (
@@ -38,20 +72,182 @@ export function defaultIsVisible(el: Element): boolean {
   return r.bottom > -h * 0.5 && r.top < h * 1.5 && r.width > 0 && r.height > 0;
 }
 
-function readEditor(doc: Document): string {
+// ---- the code editor ----
+
+type CodeLine = { n: number; text: string };
+type EditorRead = { lines: CodeLine[]; language: string | null };
+
+/** Language id the editor advertises (Monaco sets data-mode-id). Never guessed from the code. */
+function readLanguage(editor: Element): string | null {
+  const raw =
+    editor.getAttribute('data-clippy-language') ??
+    editor.getAttribute('data-mode-id') ??
+    editor.closest('[data-mode-id]')?.getAttribute('data-mode-id') ??
+    editor.querySelector('[data-mode-id]')?.getAttribute('data-mode-id') ??
+    null;
+  const ok = raw ? LanguageSchema.safeParse(raw.trim().toLowerCase()) : null;
+  return ok?.success ? ok.data : null;
+}
+
+/**
+ * Monaco only renders the lines in view, so a line's position in the DOM is not its line
+ * number. The gutter shows the real numbers; match each line to its gutter label by `top`.
+ * If any line has no label, fall back to counting from 1.
+ */
+function monacoLines(editor: Element, viewLines: HTMLElement[]): CodeLine[] {
+  const top = (e: HTMLElement) => parseFloat(e.style.top || '0');
+  const gutter = new Map<number, number>();
+  for (const o of editor.querySelectorAll<HTMLElement>('.margin-view-overlays > div')) {
+    const n = parseInt(o.querySelector('.line-numbers')?.textContent ?? '', 10);
+    if (Number.isFinite(n) && n > 0) gutter.set(top(o), n);
+  }
+  const sorted = [...viewLines].sort((a, b) => top(a) - top(b));
+  const text = (l: HTMLElement) => (l.textContent ?? '').replace(/\u00a0/g, ' ');
+  const numbers = sorted.map((l) => gutter.get(top(l)));
+  const labelled = numbers.every((n) => n !== undefined);
+  return sorted.map((l, i) => ({ n: labelled ? (numbers[i] as number) : i + 1, text: text(l) }));
+}
+
+function readEditor(doc: Document): EditorRead | null {
   const editor = doc.querySelector(EDITOR_SELECTOR);
-  if (!editor) return '';
-  const monacoLines = [...editor.querySelectorAll<HTMLElement>('.view-line')];
-  if (monacoLines.length)
-    return monacoLines
-      .sort((a, b) => parseFloat(a.style.top || '0') - parseFloat(b.style.top || '0'))
-      .map((l) => (l.textContent ?? '').replace(/\u00a0/g, ' '))
-      .join('\n');
+  if (!editor) return null;
+  const language = readLanguage(editor);
+  const viewLines = [...editor.querySelectorAll<HTMLElement>('.view-line')];
+  if (viewLines.length) return { lines: monacoLines(editor, viewLines), language };
+  const plain = (texts: string[]): EditorRead => ({
+    lines: texts.map((text, i) => ({ n: i + 1, text })),
+    language,
+  });
   const cm = editor.querySelectorAll('.cm-line, .CodeMirror-line');
-  if (cm.length) return [...cm].map((l) => l.textContent ?? '').join('\n');
+  if (cm.length) return plain([...cm].map((l) => l.textContent ?? ''));
   const field = editor.matches('textarea') ? editor : editor.querySelector('textarea');
-  if (field instanceof HTMLTextAreaElement && !field.matches(SENSITIVE_FIELD)) return field.value;
-  return '';
+  if (field instanceof HTMLTextAreaElement && !field.matches(SENSITIVE_FIELD))
+    return plain(field.value.split('\n'));
+  return null;
+}
+
+/**
+ * Redact each line, then number it ("7: ..."). Numbering comes last so the prefix can never
+ * change what a redaction pattern matches. Lines the editor did not render show as "…".
+ * Whole lines are dropped to fit the cap, and a marker line says so.
+ */
+export function numberCode(
+  read: CodeLine[],
+  maxChars = MAX_CODE_CHARS,
+): { code: string; truncated: boolean; redactions: number } | null {
+  if (read.every((l) => !l.text.trim())) return null;
+  let redactions = 0;
+  const out: string[] = [];
+  let prev = 0;
+  for (const l of read) {
+    if (l.n > prev + 1) out.push('…');
+    const clean = redact(l.text.replace(/\s+$/, ''));
+    redactions += countTokens(clean) - countTokens(l.text);
+    out.push(clean ? `${l.n}: ${clean}` : `${l.n}:`);
+    prev = l.n;
+  }
+  const full = out.join('\n');
+  if (full.length <= maxChars) return { code: full, truncated: false, redactions };
+
+  const room = maxChars - TRUNCATED.length - 1;
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of out) {
+    const add = line.length + (kept.length ? 1 : 0);
+    if (used + add > room) break;
+    kept.push(line);
+    used += add;
+  }
+  if (!kept.length) kept.push((out[0] ?? '').slice(0, room));
+  return { code: [...kept, TRUNCATED].join('\n'), truncated: true, redactions };
+}
+
+// ---- visible page text ----
+
+/** Visible text under `root`, one entry per block element, consecutive duplicates dropped. */
+function collectLines(root: Node, isVisible: (el: Element) => boolean, exclude: Element | null) {
+  const lines: string[] = [];
+  const push = (s: string) => {
+    const t = s.replace(/\s+/g, ' ').trim();
+    if (t && t !== lines[lines.length - 1]) lines.push(t);
+  };
+  const walker = (root.ownerDocument ?? (root as Document)).createTreeWalker(
+    root,
+    NodeFilter.SHOW_TEXT,
+  );
+  let block: Element | null = null;
+  let buf = '';
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const parent = n.parentElement;
+    if (!parent || parent.closest(SKIP) || exclude?.contains(parent) || !isVisible(parent))
+      continue;
+    const b = parent.closest(BLOCK);
+    if (b !== block) {
+      push(buf);
+      buf = '';
+      block = b;
+    }
+    buf += n.textContent ?? '';
+  }
+  push(buf);
+  return lines;
+}
+
+// ---- the latest failing run ----
+
+const RESULT_LOOKAROUND = 7; // how many ancestors to climb looking for the whole result panel
+const RESULT_PANEL_MAX = 8000; // a bigger ancestor is the page, not the result
+const RESULT_EXTRA_LEVELS = 2; // after the first ancestor with content, how far to look for "Expected"
+
+/**
+ * Find the panel that shows a failed run: the status line ("Wrong Answer") plus whatever sits
+ * with it (input, output, expected, error). Climbs from the status line to the smallest
+ * ancestor that has the "Expected" label, or else the first with more than the status line.
+ */
+export function findRunResult(doc: Document, isVisible: (el: Element) => boolean): Element | null {
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const head = (n.textContent ?? '').trim();
+    const parent = n.parentElement;
+    if (!parent || head.length > 80 || !RUN_FAILURE_RE.test(head)) continue;
+    if (parent.closest(SKIP) || !isVisible(parent)) continue;
+
+    let cur: Element = parent;
+    let best: Element | null = null;
+    let extra = 0;
+    for (let i = 0; i < RESULT_LOOKAROUND; i++) {
+      const up: Element | null = cur.parentElement;
+      if (!up || up === doc.body || up.querySelector(EDITOR_SELECTOR)) break;
+      const size = (up.textContent ?? '').length;
+      if (size > RESULT_PANEL_MAX) break;
+      cur = up;
+      if (/\bExpected\b/i.test(up.textContent ?? '')) {
+        best = up;
+        break;
+      }
+      if (!best && size > head.length + 20) best = up;
+      else if (best && ++extra >= RESULT_EXTRA_LEVELS) break;
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+function readRunResult(
+  panel: Element,
+  isVisible: (el: Element) => boolean,
+  maxChars: number,
+): { text: string; truncated: boolean; redactions: number } | null {
+  const raw = collectLines(panel, isVisible, null).join('\n');
+  if (!raw) return null;
+  const clean = redact(raw);
+  const redactions = countTokens(clean) - countTokens(raw);
+  if (clean.length <= maxChars) return { text: clean, truncated: false, redactions };
+  return {
+    text: clean.slice(0, maxChars - TRUNCATED.length - 1) + `\n${TRUNCATED}`,
+    truncated: true,
+    redactions,
+  };
 }
 
 export function extractContext(
@@ -62,48 +258,43 @@ export function extractContext(
   const isVisible = opts.isVisible ?? defaultIsVisible;
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
 
-  const lines: string[] = [];
-  const push = (s: string) => {
-    const t = s.replace(/\s+/g, ' ').trim();
-    if (t && t !== lines[lines.length - 1]) lines.push(t);
+  // The run result is sent on its own, so keep it out of the page text.
+  const panel = pageType === 'coding' ? findRunResult(doc, isVisible) : null;
+  const lines = collectLines(doc.body, isVisible, panel);
+  const title = doc.title.replace(/\s+/g, ' ').trim();
+  const raw = [...(title ? [`Title: ${title}`] : []), ...lines].join('\n');
+
+  const clean = redact(raw);
+  let redactions = countTokens(clean) - countTokens(raw);
+  const textTruncated = clean.length > maxChars;
+  const out: Extracted = {
+    text: textTruncated
+      ? clean.slice(0, maxChars - TRUNCATED.length - 1) + `\n${TRUNCATED}`
+      : clean,
+    truncated: textTruncated,
+    redactions: 0,
   };
 
-  if (doc.title) push(`Title: ${doc.title}`);
-
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-  let block: Element | null = null;
-  let buf = '';
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const parent = n.parentElement;
-    if (!parent || parent.closest(SKIP) || !isVisible(parent)) continue;
-    const b = parent.closest(BLOCK);
-    if (b !== block) {
-      push(buf);
-      buf = '';
-      block = b;
-    }
-    buf += n.textContent ?? '';
-  }
-  push(buf);
-
-  let text = lines.join('\n');
   if (pageType === 'coding') {
-    const code = readEditor(doc).trim();
-    if (code) text += `\nCode:\n${code}`;
+    const editor = readEditor(doc);
+    const numbered = editor ? numberCode(editor.lines, opts.maxCodeChars ?? MAX_CODE_CHARS) : null;
+    if (editor && numbered) {
+      out.code = numbered.code;
+      if (editor.language) out.language = editor.language;
+      out.truncated ||= numbered.truncated;
+      redactions += numbered.redactions;
+    }
+    const run = panel
+      ? readRunResult(panel, isVisible, opts.maxRunResultChars ?? MAX_RUN_RESULT_CHARS)
+      : null;
+    if (run) {
+      out.runResult = run.text;
+      out.truncated ||= run.truncated;
+      redactions += run.redactions;
+    }
   }
-
-  const count = (s: string) => (s.match(/\[(email|card|secret|phone|id-number)\]/g) ?? []).length;
-  const before = count(text);
-  const clean = redact(text);
-  const redactions = count(clean) - before;
-
-  const truncated = clean.length > maxChars;
-  const marker = '\n…[truncated]';
-  return {
-    text: truncated ? clean.slice(0, maxChars - marker.length) + marker : clean,
-    truncated,
-    redactions,
-  };
+  out.redactions = redactions;
+  return out;
 }
 
 // ---- YouTube: send what the struggle is about, not the page (comments, feed) ----

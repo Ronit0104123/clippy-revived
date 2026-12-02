@@ -22,7 +22,8 @@ function setup(results: HintCall[] = [{ ok: true, hint: HINT }]) {
   const h: WidgetHandlers = {
     onFeedback,
     getPreview: () => ({
-      text: 'Title: Two Sum\nCode:\nfor (...)',
+      text: 'Title: Two Sum',
+      code: '1: for (...)',
       truncated: false,
       redactions: 1,
     }),
@@ -41,7 +42,8 @@ const button = (name: string | RegExp) =>
 const title = () => root.querySelector('h2')?.textContent;
 
 const OFFER = { evidence: ['3 failed runs'], host: 'leetcode.com', sends: ['Your code'] };
-const CTX = 'Title: Two Sum\nCode:\nfor (...)';
+const CTX = 'Title: Two Sum';
+const CODE = '1: for (...)';
 
 describe('first time on a site', () => {
   it('asks once, sends nothing until the user turns hints on', async () => {
@@ -52,14 +54,14 @@ describe('first time on a site', () => {
     expect(document.activeElement?.textContent).toBe('Turn on and show hint');
     expect(root.textContent).toContain('Your code');
     const preview = root.querySelector('[data-testid="preview"]')!;
-    expect(preview.querySelector('pre.code')?.textContent).toBe('for (...)');
+    expect(preview.querySelector('pre.code')?.textContent).toBe(CODE);
     expect(root.textContent).toContain('1 item removed');
     expect(request).not.toHaveBeenCalled();
 
     button('Turn on and show hint').click();
     await flush();
     expect(allow).toHaveBeenCalledOnce();
-    expect(request).toHaveBeenCalledWith({ level: 1, contextText: CTX });
+    expect(request).toHaveBeenCalledWith({ level: 1, contextText: CTX, code: CODE });
     expect(title()).toBe("Here's what to look at");
   });
 
@@ -99,7 +101,7 @@ describe('opted-in site', () => {
     expect(w.isOpen()).toBe(true); // in flight: don't trigger again
     expect(root.querySelector('.card')).toBeNull(); // no empty card while loading
     await done;
-    expect(request).toHaveBeenCalledWith({ level: 1, contextText: CTX });
+    expect(request).toHaveBeenCalledWith({ level: 1, contextText: CTX, code: CODE });
     expect(root.querySelector('[data-testid="hint"]')?.textContent).toBe(HINT.hint);
     expect(root.textContent).toContain('22 min on an Easy');
   });
@@ -121,7 +123,12 @@ describe('opted-in site', () => {
     button('Show the approach').click();
     await flush();
     expect(onFeedback).toHaveBeenCalledWith('biggerHint');
-    expect(request).toHaveBeenLastCalledWith({ level: 2, contextText: CTX, previous: [HINT.hint] });
+    expect(request).toHaveBeenLastCalledWith({
+      level: 2,
+      contextText: CTX,
+      code: CODE,
+      previous: [HINT.hint],
+    });
     expect(title()).toBe('Approach');
     button('Walk me through it').click();
     await flush();

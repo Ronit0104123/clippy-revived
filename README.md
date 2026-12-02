@@ -6,7 +6,9 @@ A Chrome extension that notices when you're stuck on a LeetCode problem (runs th
 failing, the same error twice, time well past what the difficulty warrants) or on a
 YouTube video (rewinding the same part again and again).
 When it sees you're stuck, it shows a direct hint about your code, your failing test or
-the part of the video you keep rewinding. No screenshots and nothing to copy and paste.
+the part of the video you keep rewinding. On LeetCode it reads your code line by line,
+traces it against the failing test, and points at the line that's wrong. If your code looks
+right, it says so instead of inventing a bug. No screenshots and nothing to copy and paste.
 You can ask for a stronger hint in two steps: nudge, then approach, then walkthrough.
 It never sends anything from a site until you turn it on there once. Built for the Kiroween hackathon, Resurrection
 category (bringing a dead technology back as an AI helper).
@@ -24,7 +26,8 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
    would send (with the exact text one click away) and asks you to turn hints on there.
    The opt-in is stored in the background, and requests from sites without it are refused.
 3. **Then it just helps.** Next time you're stuck, the hint is fetched and shown right
-   away. It's specific to your code, latest result, time spent and failed runs.
+   away. Your code is sent with line numbers, next to your latest failing test, so the hint
+   can say "line 7" and why. It also knows the time spent and the number of failed runs.
 4. **A hint ladder.** _Nudge_ points at what's wrong without naming the technique.
    _Approach_ names it. _Walkthrough_ outlines the algorithm, but never the final code.
    **Too early**, **Not helpful** and **Snooze** tune how often it steps in.
@@ -104,9 +107,12 @@ is disabled in the manifest.
 
 - **Until you turn hints on for a site:** no network requests from that site. Detection is
   entirely local. You can turn a site off at any time in the popup.
-- **After that, when you're stuck:** the visible page text and, on coding pages, the code in the
-  editor (redacted, capped at 3,500 characters) are sent to the rate-limited proxy,
-  which forwards them to Gemini (or to OpenAI when no Gemini key is set). The proxy logs no content.
+- **After that, when you're stuck:** the visible problem text (redacted, capped at 4,000
+  characters) is sent to the rate-limited proxy, which forwards it to Gemini (or to OpenAI
+  when no Gemini key is set). On coding pages two more pieces go with it, each in its own
+  field: the code in your editor, redacted, with line numbers and the editor's language
+  (capped at 6,000 characters), and your latest failing test result: input, output,
+  expected and error (capped at 1,500 characters). The proxy logs no content.
 - **You can audit it:** the opt-in card shows the exact text, and the popup's
   _What was sent_ tab keeps the last request until the browser closes.
 - **On YouTube** only the video title, channel, the time range you keep re-watching,
