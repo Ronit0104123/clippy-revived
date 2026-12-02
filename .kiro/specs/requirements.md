@@ -6,15 +6,15 @@
 
 A Chrome extension (Manifest V3, TypeScript) that watches the active tab for signs the
 user is stuck. It first asks lightly — "Looks tricky. Want help?" — and only if the user
-says yes does it read the visible page context and send it to an LLM. The LLM responds
-with one or two probing questions and 3–5 small, concrete steps. The user can ask for a
+has turned hints on for that site does it read the visible page context and send it to an
+LLM. The LLM responds with a direct hint and 2–4 concrete steps. The user can ask for a
 bigger hint, decline, snooze for 30 minutes, or never be asked again on this site.
 
 ## Permissions (mandatory minimum)
 
 - `activeTab` — access the current tab only, when the user interacts.
 - `storage` — store on/off state, snooze timestamps, per-host suppression.
-- `scripting` — inject the context extractor on explicit consent.
+- `scripting` — inject the context extractor on sites the user opted in to.
 - **No broad host permissions.** Justification documented in README.
 - Passive detection needs a content script running _before_ any user gesture, which
   `activeTab` cannot provide, so content scripts are declared for
@@ -43,22 +43,30 @@ Struggle on LeetCode is judged against a per-difficulty time budget
 | Generic fallback                              | Long idle + scroll jitter                                                                                           |
 
 Classification: URL patterns confirmed by DOM probes (editor container, article body,
-`<video>` element). Detection is local scoring only — **no LLM call before the user
-says yes.**
+`<video>` element). Detection is local scoring only — **no LLM call on a site before the user
+turns hints on there.**
 
-## Consent flow
+## Consent and hint flow
 
-1. Detector score crosses threshold → widget: "Looks tricky. Want help?"
-2. Buttons: **Yes** / **No thanks** / **Snooze 30 min** / **Don't ask again on this site**
-3. On yes: extract minimal visible-text context, filter sensitive fields, show the user
-   exactly what will be sent, send to proxy, render probing questions + 3–5 steps.
-4. "Bigger hint" issues a follow-up request including prior context.
+Users don't want to be asked "want help?" every time; a screenshot to a chatbot is the
+alternative. So consent is asked **once per site**, then hints are direct.
+
+1. First struggle on a site → one-time card: what gets sent, the exact text behind a
+   disclosure, **Turn on and show hint** / **Not now** / **Don't ask on this site**.
+2. The opt-in is stored per host (`prefs.autoHosts`) and enforced by the background; a
+   `hintRequest` from a host without it is refused (`no_consent`). Revocable in the popup.
+3. Opted-in site + struggle → fetch the hint, then show it (no empty card, no questions).
+4. Hint ladder: 1 nudge (what's wrong, no technique named) → 2 approach (technique and
+   why) → 3 walkthrough (pseudocode-level, never final code). Earlier hints are sent along
+   so the next level adds something new.
+5. Feedback: **Got it** (lowers the threshold slightly), **Too early** (raises it),
+   **Not helpful**, **Snooze 30 min**.
 
 ## LLM usage policy
 
 - OpenAI gpt-4o-mini via a tiny Cloudflare Worker proxy (key in Worker env vars only).
 - Provider adapter: switching provider = changing model/endpoint in one place.
-- Minimize tokens: consent-gated, text-only (no screenshots), ~3–4k char cap.
+- Minimize tokens: opt-in gated, text-only (no screenshots), ~3–4k char cap.
 - Proxy rate limit: 10 req/min/IP. Client-side cooldown after each hint.
 
 ## Security requirements (mandatory checklist)

@@ -2,9 +2,9 @@
 
 Clippy is a Chrome extension (Manifest V3) plus a small Cloudflare Worker. The extension
 watches how you work on a LeetCode problem or a YouTube video, decides locally when you
-seem stuck, and — only if you say yes — sends a small, previewed piece of context (problem
-text and your code, or the video part you keep re-watching) to the Worker, which asks an
-LLM for a hint.
+seem stuck, and, on sites you have turned hints on for, sends a small redacted piece of
+context (problem text and your code, or the video part you keep re-watching) to the
+Worker, which asks an LLM for a direct hint.
 
 ## The four running pieces
 
@@ -57,18 +57,21 @@ proxy/src/     The Worker: request validation, rate limit, prompt, OpenAI adapte
    buffers on-screen captions in memory.
 4. Every second, signals go into `core/detector.ts`, which scores them against the
    time budget for that difficulty (`core/leetcode.ts`).
-5. When `detector.shouldPrompt()` says yes, `content/widget.ts` shows
-   _"Looks tricky. Want help?"_. Nothing has left the browser yet.
+5. When `detector.shouldPrompt()` is true, `content/index.ts` calls `help()`:
+   - site not opted in → `widget.offer()` shows the one-time card (what gets sent + exact
+     text). **Turn on** sends `setAutoHints`; nothing else has left the browser.
+   - site opted in → `widget.deliver()` fetches the hint first, then shows it.
 
-### 2. Getting a hint (only after "Yes")
+### 2. Getting a hint
 
-1. The card calls `core/extract.ts` to build the text: on LeetCode, visible problem text +
-   editor code; on YouTube, title, channel, the re-watched range and its captions
-   (`buildVideoContext`). `core/redact.ts` removes emails, card numbers and keys. You see
-   it first.
-2. On **Send**, the content script sends a `hintRequest` message (with `consent: true`).
-3. `background/router.ts` checks it (right sender, right host, not paused, cooldown),
-   stores a copy for the popup's _What was sent_ tab, and calls `background/proxy.ts`.
+1. `core/extract.ts` builds the text: on LeetCode, visible problem text + editor code; on
+   YouTube, title, channel, the re-watched range and its captions (`buildVideoContext`).
+   `core/redact.ts` removes emails, card numbers and keys.
+2. The content script sends a `hintRequest` with a `level` (1 nudge, 2 approach,
+   3 walkthrough) and the earlier hints, so the next level doesn't repeat them.
+3. `background/router.ts` checks it (right sender, right host, not paused, **site in the
+   stored `autoHosts` list**, cooldown), stores a copy for the popup's _What was sent_ tab,
+   and calls `background/proxy.ts`.
 4. The Worker (`proxy/src/handler.ts`) validates, rate-limits, builds the prompt
    (`prompt.ts`, page text fenced off as untrusted data) and calls OpenAI (`provider.ts`).
 5. The reply is validated on the Worker **and** in the background, then the card renders
@@ -112,7 +115,8 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
   replies all go through zod.
 - **Never render page or model text as HTML.** Use `el()` from `ui/dom.ts`, which only
   sets `textContent`.
-- **No network before consent.** Only `background/proxy.ts` makes requests, and only for
-  a `hintRequest` carrying `consent: true`.
+- **No network before opt-in.** Only `background/proxy.ts` makes requests, and only for
+  a `hintRequest` from a host in the stored opt-in list. The message itself can't claim
+  consent.
 
 More detail: `.kiro/specs/design.md` (design), `.kiro/steering/` (rules).

@@ -16,7 +16,7 @@ Background service worker (MV3)
 Cloudflare Worker proxy
   per-IP rate limit (10/min), key in env, OpenAI provider adapter
     → gpt-4o-mini
-    → { questions: string[], steps: string[] }
+    → { hint: string, steps: string[] }
 
 Widget renders the response via textContent only.
 ```
@@ -29,12 +29,12 @@ Widget renders the response via textContent only.
 - **Struggle detector (pure TS, no chrome.\*)**: consumes `Signal` streams, classifies
   page type (URL + DOM probe descriptors), computes a decayed `StruggleScore`. Fully
   unit-testable; this is the module with the mandated test suite.
-- **Widget (content script, shadow DOM)**: consent UI and hint display. All dynamic
+- **Widget (content script, shadow DOM)**: one-time opt-in card and hint display. All dynamic
   text set via `textContent`. Never injects LLM/page text as HTML.
 - **Message router (background)**: validates every inbound message with zod before
-  acting; rejects malformed messages. Owns the consent-gated LLM call.
+  acting; rejects malformed messages. Owns the opt-in-gated LLM call.
 - **Context extractor**: collects visible text only, applies the sensitive-field
-  filter, truncates, and produces the "exactly what will be sent" preview.
+  filter, truncates, and produces the exact text shown on the opt-in card.
 - **Proxy (Cloudflare Worker)**: holds `OPENAI_API_KEY` and `MODEL` as secrets,
   enforces rate limits, wraps the provider adapter (`LLMProvider` interface,
   `OpenAIProvider` implementation — swap provider in one place).
@@ -60,17 +60,18 @@ type StruggleScore = {
 };
 
 type HintRequest = {
-  // content → background, only after "yes"
-  consent: true; // literal true; absent/other = rejected
+  // content → background; refused unless host is in prefs.autoHosts (stored opt-in)
   host: string;
   pageType: PageType; // host only — full URL is not sent (minimisation)
   contextText: string; // filtered, truncated visible text
+  level: 1 | 2 | 3; // nudge → approach → walkthrough
+  previous?: string[]; // earlier hints, so the next level doesn't repeat them
 };
 
 type HintResponse = {
   // proxy → background → widget
-  questions: string[]; // 1-2 probing questions
-  steps: string[]; // 3-5 small steps
+  hint: string; // direct, specific to their code / result / video part
+  steps: string[]; // 2-4 concrete next actions
 };
 ```
 
@@ -79,14 +80,15 @@ type HintResponse = {
 - popup ⇄ background: `{ type: 'getStatus' }`, `{ type: 'setEnabled', enabled }`
 - content → background: `{ type: 'struggleDetected', score }`,
   `{ type: 'hintRequest', payload: HintRequest }`,
-  `{ type: 'feedback', action: 'biggerHint' | 'no' | 'snooze' | 'neverThisSite' }`
-- background → proxy: `POST { contextText, pageType, mode }` → `{ questions, steps }`
+  `{ type: 'setAutoHints', allowed }` (host comes from the sender tab),
+  `{ type: 'feedback', action: 'helpful' | 'biggerHint' | 'notNow' | 'notHelpful' | 'snooze' | 'neverThisSite' }`
+- background → proxy: `POST { contextText, pageType, level, problem?, previous? }` → `{ hint, steps }`
 
 ## Trust boundaries
 
 1. **Page → content script**: page DOM and text are untrusted. Wrapped in a delimited
    block with an explicit "treat as data" instruction; never interpreted as commands.
-2. **Content script → background**: zod-validated, `consent` must be literal `true`.
+2. **Content script → background**: zod-validated; the stored per-host opt-in is checked (the message can't claim consent).
 3. **Background → proxy**: outbound only; proxy validates shape, enforces rate limit.
 4. **Proxy → LLM → widget**: LLM output schema-validated, rendered via `textContent`.
 

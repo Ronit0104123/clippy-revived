@@ -1,13 +1,14 @@
 # Clippy, Revived
 
-Clippy is back — and this time it waits for permission.
+Clippy is back: it notices when you're stuck and gives you a hint before you ask.
 
 A Chrome extension that notices when you're stuck on a LeetCode problem (runs that keep
 failing, the same error twice, time well past what the difficulty warrants) or on a
 YouTube video (rewinding the same part again and again).
-It asks, lightly, **"Looks tricky. Want help?"** — and only if you say yes does it
-read the visible page context and ask an LLM for one or two probing questions and a
-handful of small, concrete steps. Built for the Kiroween hackathon, Resurrection
+When it sees you're stuck, it shows a direct hint about your code, your failing test or
+the part of the video you keep rewinding. No screenshots and nothing to copy and paste.
+You can ask for a stronger hint in two steps: nudge, then approach, then walkthrough.
+It never sends anything from a site until you turn it on there once. Built for the Kiroween hackathon, Resurrection
 category (bringing a dead technology back as an AI helper).
 
 Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
@@ -19,14 +20,14 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
    active time on the problem, and scores them against a budget for the problem's
    difficulty (Easy / Medium / Hard; see [docs/leetcode-budgets.md](docs/leetcode-budgets.md)).
    Nothing leaves your machine at this stage.
-2. **Consent first.** When the score crosses a threshold, a small Clippy widget
-   asks: _Looks tricky. Want help?_ — with **No thanks**, **Snooze 30 min**, and
-   **Don't ask again on this site** alongside.
-3. **You see exactly what is sent.** On yes, the extension extracts only visible
-   page text (sensitive fields filtered out) and shows you the payload before it
-   goes anywhere.
-4. **A small answer.** gpt-4o-mini (via a rate-limited proxy) returns 1–2 probing
-   questions and 3–5 small steps, plus a "bigger hint" button if you want more.
+2. **One opt-in per site.** The first time you're stuck on a site, Clippy shows what it
+   would send (with the exact text one click away) and asks you to turn hints on there.
+   The opt-in is stored in the background, and requests from sites without it are refused.
+3. **Then it just helps.** Next time you're stuck, the hint is fetched and shown right
+   away. It's specific to your code, latest result, time spent and failed runs.
+4. **A hint ladder.** _Nudge_ points at what's wrong without naming the technique.
+   _Approach_ names it. _Walkthrough_ outlines the algorithm, but never the final code.
+   **Too early**, **Not helpful** and **Snooze** tune how often it steps in.
 
 ## Kiro features used
 
@@ -88,11 +89,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and 
 
 ## Permissions justification
 
-| Permission  | Why                                                                    |
-| ----------- | ---------------------------------------------------------------------- |
-| `activeTab` | Read signals and visible text from the current tab only, after consent |
-| `storage`   | On/off state, snooze timestamps, per-site suppression — all local      |
-| `scripting` | Inject the context extractor on explicit user consent                  |
+| Permission  | Why                                                                   |
+| ----------- | --------------------------------------------------------------------- |
+| `activeTab` | Read signals and visible text from the current tab only, after opt-in |
+| `storage`   | On/off state, snooze timestamps, per-site suppression — all local     |
+| `scripting` | Inject the context extractor on sites the user opted in to            |
 
 | Content-script matches | `leetcode.com/problems/*`, `youtube.com/watch*` (and `localhost` for development) — detection must run before any click, which `activeTab` can't do |
 
@@ -101,11 +102,12 @@ is disabled in the manifest.
 
 ## Data policy
 
-- **Before you say yes:** zero network requests. Detection is entirely local.
-- **After you say yes:** the visible page text and, on coding pages, the code in the
+- **Until you turn hints on for a site:** no network requests from that site. Detection is
+  entirely local. You can turn a site off at any time in the popup.
+- **After that, when you're stuck:** the visible page text and, on coding pages, the code in the
   editor (redacted, capped at 3,500 characters) are sent to the rate-limited proxy,
   which forwards them to gpt-4o-mini. The proxy logs no content.
-- **You can audit it:** the card shows the exact text before sending, and the popup's
+- **You can audit it:** the opt-in card shows the exact text, and the popup's
   _What was sent_ tab keeps the last request until the browser closes.
 - **On YouTube** only the video title, channel, the time range you keep re-watching,
   captions from that part (if CC is on) and a short piece of the description are sent —
