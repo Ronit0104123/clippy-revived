@@ -1,6 +1,14 @@
 import { blockedReason } from '../core/prefs';
 import type { PracticeMode } from '../core/leetcode';
-import type { LastSent, Message, Result, Sensitivity, Status, TabState } from '../shared/messages';
+import type {
+  AskNowResult,
+  LastSent,
+  Message,
+  Result,
+  Sensitivity,
+  Status,
+  TabState,
+} from '../shared/messages';
 import { fmtClock } from '../core/extract';
 import { isBuiltInSite } from '../shared/sites';
 import { contextView } from '../ui/context-view';
@@ -15,6 +23,7 @@ export type PopupApi = {
   send: (m: Message) => Promise<Result>;
   activeTab: () => Promise<{ id?: number; url?: string }>;
   tabState: (tabId: number) => Promise<TabState | null>;
+  askNow: (tabId: number) => Promise<AskNowResult>;
   reloadTab: (tabId: number) => Promise<void>;
   now: () => number;
   version: string;
@@ -50,6 +59,14 @@ const PAGE_LABEL = {
   video: 'Video',
   generic: 'Web page',
 } as const;
+/** Why "Ask Clippy" did not run, in words the user can act on. */
+const ASK_NOTE = {
+  off: 'Clippy is paused. Turn it on first.',
+  snoozed: 'Clippy is snoozed. Resume it below.',
+  suppressed: 'Help is off for this site. Turn it back on below.',
+  busy: 'Clippy is already showing a hint on this page.',
+  no_page: 'Reload this page, then try again.',
+} as const;
 
 export function mountPopup(container: HTMLElement, api: PopupApi) {
   let status: Load<Status> = { state: 'loading' };
@@ -59,9 +76,12 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   let host: string | undefined;
   let kind: SiteKind = 'unsupported';
   let current: Tab = 'home';
+  let renderedView: Tab | null = null;
   let sent: Load<LastSent | null> = { state: 'loading' };
   let proxy: ProxyCheck = { state: 'idle' };
   let notice: string | null = null;
+  let asking = false;
+  let askNote: string | null = null;
 
   const time = (ms: number) =>
     new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -112,6 +132,37 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         ? { state: 'done', ...r.proxy }
         : { state: 'done', reachable: false, configured: false, url: '' };
     render();
+  }
+
+  // ---------- ask on demand ----------
+  async function askClippy() {
+    if (tabId === undefined || asking) return;
+    asking = true;
+    askNote = null;
+    render();
+    const r = await api.askNow(tabId);
+    asking = false;
+    askNote = r.ok ? "Asked. Look at the page for Clippy's card." : ASK_NOTE[r.reason];
+    render();
+  }
+
+  function askCard() {
+    const b = btn(
+      asking ? 'Asking Clippy…' : 'Ask Clippy for a hint',
+      () => void askClippy(),
+      'btn primary wide',
+      'ask',
+      'bulb',
+    );
+    b.disabled = asking;
+    return el('div', { class: 'card' }, [
+      el('p', {
+        class: 'hint',
+        text: 'Stuck now? Skip the wait. The hint uses your code and this page.',
+      }),
+      b,
+      askNote ? el('p', { class: 'hint', text: askNote, attrs: { role: 'status' } }) : null,
+    ]);
   }
 
   // ---------- small builders ----------
@@ -339,6 +390,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       tab?.problem ? problemCard(tab.problem) : null,
       tab?.video ? videoCard(tab.video) : null,
       tab && !reason && !tab.problem?.solved ? meterCard(tab) : null,
+      tab && !reason ? askCard() : null,
       el('div', { class: 'group' }, [
         el('div', { class: 'item' }, [
           el('span', { class: 'avatar', text: initial(host) }),
@@ -807,7 +859,20 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         el('span', { class: 'version', text: `v${api.version}` }),
       ]),
     );
+    // Re-rendering swaps out the scrolling panel, which would jump back to the top
+    // (the 1 s poll re-renders whenever the page state changes). Keep the scroll
+    // position while the same view stays open; a different view starts at the top.
+    const keepScroll = renderedView === current;
+    const scrollTop = keepScroll ? (container.querySelector('.panel')?.scrollTop ?? 0) : 0;
+    const pageScroll = keepScroll ? (document.scrollingElement?.scrollTop ?? 0) : 0;
     container.replaceChildren(el('div', { class: 'app' }, body));
+    renderedView = current;
+    if (scrollTop > 0) {
+      const panel = container.querySelector('.panel');
+      if (panel) panel.scrollTop = scrollTop;
+    }
+    if (pageScroll > 0 && document.scrollingElement)
+      document.scrollingElement.scrollTop = pageScroll;
     if (focusId)
       container.querySelector<HTMLElement>(`[data-focus="${focusId.replace(/"/g, '')}"]`)?.focus();
   }

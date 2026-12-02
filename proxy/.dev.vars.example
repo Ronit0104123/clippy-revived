@@ -1,2 +1,7 @@
+GEMINI_API_KEY=
+# Optional: pin a model id from https://ai.google.dev/gemini-api/docs/models
+# GEMINI_MODEL=gemini-flash-latest
+
+# Used only when GEMINI_API_KEY is empty.
 OPENAI_API_KEY=
-MODEL=gpt-4o-mini
+# OPENAI_MODEL=gpt-4o-mini

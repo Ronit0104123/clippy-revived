@@ -11,7 +11,7 @@ Worker, which asks an LLM for a direct hint.
 ```
  LeetCode / YouTube tab                    Extension (your browser)                     Cloudflare
 ┌──────────────────────────┐  messages  ┌──────────────────────────────┐   HTTPS    ┌──────────────┐
-│ CONTENT SCRIPT           │──────────▶ │ BACKGROUND (service worker)  │──────────▶ │ PROXY        │──▶ OpenAI
+│ CONTENT SCRIPT           │──────────▶ │ BACKGROUND (service worker)  │──────────▶ │ PROXY        │──▶ Gemini
 │ content/index.ts         │ ◀────────── │ background/index.ts          │ ◀────────── │ proxy/src    │
 │  collectors → detector   │            │  router: validate + decide   │            │ key, limits  │
 │  → helper card (widget)  │            │  storage: prefs, last sent   │            └──────────────┘
@@ -40,7 +40,7 @@ extension/src/
   popup/       Toolbar popup UI.
   shared/      Things two or more pieces need: message schemas, send(), site list.
   ui/          Shared look: design tokens, icons, mascot, DOM helper, "what is sent" view.
-proxy/src/     The Worker: request validation, rate limit, prompt, OpenAI adapter.
+proxy/src/     The Worker: request validation, rate limit, prompt, router, Gemini and OpenAI adapters.
 ```
 
 ## Two flows to know
@@ -73,7 +73,7 @@ proxy/src/     The Worker: request validation, rate limit, prompt, OpenAI adapte
    stored `autoHosts` list**, cooldown), stores a copy for the popup's _What was sent_ tab,
    and calls `background/proxy.ts`.
 4. The Worker (`proxy/src/handler.ts`) validates, rate-limits, builds the prompt
-   (`prompt.ts`, page text fenced off as untrusted data) and calls OpenAI (`provider.ts`).
+   (`prompt.ts`, page text fenced off as untrusted data) and calls Gemini (`provider.ts`).
 5. The reply is validated on the Worker **and** in the background, then the card renders
    it with `textContent` only.
 

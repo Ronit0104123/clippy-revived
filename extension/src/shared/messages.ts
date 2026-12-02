@@ -181,7 +181,19 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
 
 export const TabMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('getTabState') }),
+  // "Ask Clippy" in the popup: a hint now, without waiting for the detector.
+  z.strictObject({ type: z.literal('askNow') }),
 ]);
+
+/** Reply to askNow. A hint still needs the site's opt-in, and off/snooze/suppression still win. */
+export const AskNowResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({
+    ok: z.literal(false),
+    reason: z.enum(['off', 'snoozed', 'suppressed', 'busy', 'no_page']),
+  }),
+]);
+export type AskNowResult = z.infer<typeof AskNowResultSchema>;
 
 export const TabStateSchema = z.strictObject({
   pageType: PageTypeSchema,

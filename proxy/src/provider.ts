@@ -16,18 +16,24 @@ export class ProviderError extends Error {
   }
 }
 
-const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+/** Stable alias that follows the newest Flash model. Pin a version with GEMINI_MODEL. */
+export const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
 /** Below the extension's 20 s timeout, so the user gets our error, not a hang. */
 export const UPSTREAM_TIMEOUT_MS = 15_000;
 
-const JSON_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
+/** Gemini's responseSchema: the OpenAPI subset, with upper-case type names. */
+const RESPONSE_SCHEMA = {
+  type: 'OBJECT',
   required: ['hint', 'steps'],
   properties: {
-    hint: { type: 'string' },
-    steps: { type: 'array', items: { type: 'string' } },
+    hint: { type: 'STRING' },
+    steps: { type: 'ARRAY', items: { type: 'STRING' } },
   },
+};
+
+type GeminiResponse = {
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
 };
 
 /** Trim the model's output into our shape before strict validation. */
@@ -46,6 +52,82 @@ export function normalise(raw: unknown): HintResponse {
   if (!parsed.success) throw new ProviderError('model returned an unusable shape', 502);
   return parsed.data;
 }
+
+export class GeminiProvider implements LLMProvider {
+  constructor(
+    private readonly apiKey: string,
+    private readonly model: string,
+    // Wrapped: calling a detached `fetch` as a method throws "Illegal invocation" in Workers.
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
+  ) {}
+
+  async hint(req: ProxyRequest): Promise<HintResponse> {
+    const [system, user] = buildMessages(req);
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${GEMINI_BASE}/${encodeURIComponent(this.model)}:generateContent`, {
+        method: 'POST',
+        // The key travels in a header: URLs and query strings end up in logs.
+        headers: { 'x-goog-api-key': this.apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system?.content ?? '' }] },
+          contents: [{ role: 'user', parts: [{ text: user?.content ?? '' }] }],
+          generationConfig: {
+            temperature: 0.4,
+            // Headroom: a thinking model's reasoning tokens count against this limit too.
+            maxOutputTokens: 2048,
+            responseMimeType: 'application/json',
+            responseSchema: RESPONSE_SCHEMA,
+          },
+        }),
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      });
+    } catch (e) {
+      const timedOut = (e as Error)?.name === 'TimeoutError';
+      console.error(`upstream ${timedOut ? 'timeout' : 'network error'}`);
+      throw new ProviderError(
+        timedOut ? 'upstream timeout' : 'upstream unreachable',
+        timedOut ? 504 : 502,
+      );
+    }
+    if (res.status === 429) throw new ProviderError('upstream rate limited', 429);
+    if (!res.ok) {
+      // Status + Google's error status only; never request or response content.
+      const code = await res
+        .json()
+        .then((j) => (j as { error?: { status?: string } }).error?.status)
+        .catch(() => undefined);
+      console.error(`upstream ${res.status}${code ? ` (${code})` : ''}`);
+      throw new ProviderError(`upstream error ${res.status}`, 502);
+    }
+    const body = (await res.json().catch(() => null)) as GeminiResponse | null;
+    // Thinking models add "thought" parts: skip them, the JSON answer is in the other parts.
+    const text = (body?.candidates?.[0]?.content?.parts ?? [])
+      .filter((p) => !p.thought)
+      .map((p) => p.text ?? '')
+      .join('');
+    if (!text) throw new ProviderError('empty model response', 502);
+    try {
+      return normalise(JSON.parse(text));
+    } catch (e) {
+      if (e instanceof ProviderError) throw e;
+      throw new ProviderError('model returned invalid JSON', 502);
+    }
+  }
+}
+
+const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
+const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+
+const OPENAI_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['hint', 'steps'],
+  properties: {
+    hint: { type: 'string' },
+    steps: { type: 'array', items: { type: 'string' } },
+  },
+};
 
 export class OpenAIProvider implements LLMProvider {
   constructor(
@@ -68,7 +150,7 @@ export class OpenAIProvider implements LLMProvider {
           max_tokens: 500,
           response_format: {
             type: 'json_schema',
-            json_schema: { name: 'hint', strict: true, schema: JSON_SCHEMA },
+            json_schema: { name: 'hint', strict: true, schema: OPENAI_SCHEMA },
           },
         }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
@@ -104,4 +186,35 @@ export class OpenAIProvider implements LLMProvider {
       throw new ProviderError('model returned invalid JSON', 502);
     }
   }
+}
+
+export type ProviderName = 'gemini' | 'openai';
+
+/** What the router reads from the environment. Blank values count as unset. */
+export type ProviderEnv = {
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  OPENAI_API_KEY?: string;
+  OPENAI_MODEL?: string;
+  /** Older name for OPENAI_MODEL, still read so existing .dev.vars files keep working. */
+  MODEL?: string;
+};
+
+/**
+ * The router: Gemini when its key is set, otherwise OpenAI when its key is set,
+ * otherwise null (the handler then answers 503 not_configured).
+ */
+export function selectProvider(
+  env: ProviderEnv,
+  fetchFn?: typeof fetch,
+): { name: ProviderName; provider: LLMProvider } | null {
+  if (env.GEMINI_API_KEY) {
+    const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+    return { name: 'gemini', provider: new GeminiProvider(env.GEMINI_API_KEY, model, fetchFn) };
+  }
+  if (env.OPENAI_API_KEY) {
+    const model = env.OPENAI_MODEL || env.MODEL || DEFAULT_OPENAI_MODEL;
+    return { name: 'openai', provider: new OpenAIProvider(env.OPENAI_API_KEY, model, fetchFn) };
+  }
+  return null;
 }

@@ -58,6 +58,7 @@ function fake(overrides: Partial<PopupApi> = {}) {
     activeTab: async () => ({ id: 1, url: 'https://leetcode.com/problems/two-sum/' }),
     tabState: async () => tabState,
     reloadTab: async () => {},
+    askNow: async () => ({ ok: true }),
     now: () => NOW,
     version: '0.1.0',
     ...overrides,
@@ -74,6 +75,62 @@ beforeEach(() => {
 });
 const q = <T extends Element = HTMLElement>(sel: string) =>
   root.querySelector<T & HTMLElement>(sel);
+
+describe('popup: ask Clippy now', () => {
+  const askButton = () =>
+    [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Ask Clippy'),
+    );
+
+  it('asks the open tab and confirms', async () => {
+    const askNow = vi.fn(async () => ({ ok: true as const }));
+    const { api } = fake({ askNow });
+    await mountPopup(root, api).init();
+    askButton()!.click();
+    await flush();
+    expect(askNow).toHaveBeenCalledWith(1);
+    expect(root.textContent).toContain("Asked. Look at the page for Clippy's card.");
+  });
+
+  it('says why nothing happened when the page is busy', async () => {
+    const askNow = vi.fn(async () => ({ ok: false as const, reason: 'busy' as const }));
+    const { api } = fake({ askNow });
+    await mountPopup(root, api).init();
+    askButton()!.click();
+    await flush();
+    expect(root.textContent).toContain('already showing a hint');
+  });
+});
+
+describe('popup: scroll position', () => {
+  it('keeps the scroll position when a poll re-renders the home view', async () => {
+    let state = tabState;
+    const { api } = fake({ tabState: async () => state });
+    const popup = mountPopup(root, api);
+    await popup.init();
+    const panel = () => root.querySelector<HTMLElement>('.panel')!;
+    panel().scrollTop = 120;
+    const before = panel();
+
+    state = { ...tabState, score: 3 };
+    await popup.poll();
+
+    expect(panel()).not.toBe(before); // it really was re-rendered
+    expect(panel().scrollTop).toBe(120);
+  });
+
+  it('starts at the top when switching to another view', async () => {
+    const { api } = fake();
+    const popup = mountPopup(root, api);
+    await popup.init();
+    root.querySelector<HTMLElement>('.panel')!.scrollTop = 120;
+    [...root.querySelectorAll<HTMLElement>('[role="tab"]')]
+      .find((t) => t.textContent?.includes('Settings'))!
+      .click();
+    await flush();
+    expect(root.querySelector<HTMLElement>('.panel')!.scrollTop).toBe(0);
+  });
+});
 
 describe('popup: main toggle', () => {
   it('shows a labelled switch and status', async () => {

@@ -4,7 +4,13 @@ import { buildVideoContext, extractContext } from '../core/extract';
 import { problemSlug } from '../core/leetcode';
 import { blockedReason, effectiveScale } from '../core/prefs';
 import type { Signal } from '../core/signals';
-import { type PageType, type Status, TabMessageSchema, type TabState } from '../shared/messages';
+import {
+  type AskNowResult,
+  type PageType,
+  type Status,
+  TabMessageSchema,
+  type TabState,
+} from '../shared/messages';
 import { send } from '../shared/send';
 import { adoptCss, el } from '../ui/dom';
 import { startCollectors, type Collectors } from './collectors';
@@ -131,6 +137,22 @@ async function main() {
       });
   };
 
+  /**
+   * "Ask Clippy" in the popup: the same path as a detected struggle, on demand.
+   * It skips the timing rules (budget, hold, cooldown) but never the off, snooze or
+   * per-site switches. A new site still gets the consent card first.
+   */
+  function askNow(): AskNowResult {
+    const blocked = reason();
+    if (blocked) return { ok: false, reason: blocked };
+    if (widget.isOpen()) return { ok: false, reason: 'busy' };
+    const now = Date.now();
+    const ev = detector.evaluate(now);
+    detector.markPrompted(now);
+    help(ev.score.evidence.length ? ev.score.evidence : ['You asked Clippy for a hint']);
+    return { ok: true };
+  }
+
   const renderHud = createHud(root, {
     forcePrompt: () => help(detector.evaluate(Date.now()).score.evidence),
     reset: () => {
@@ -156,9 +178,14 @@ async function main() {
     if (area === 'local' && 'prefs' in changes) void refreshStatus();
   });
 
-  // The popup asks "what's happening in this tab?"
+  // The popup asks "what's happening in this tab?", or "ask Clippy for a hint now".
   chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
-    if (sender.id !== chrome.runtime.id || !TabMessageSchema.safeParse(raw).success) return false;
+    const msg = TabMessageSchema.safeParse(raw);
+    if (sender.id !== chrome.runtime.id || !msg.success) return false;
+    if (msg.data.type === 'askNow') {
+      sendResponse(askNow());
+      return false;
+    }
     const ev = detector.evaluate(Date.now());
     const p = problem?.get();
     const state: TabState = {
