@@ -43,7 +43,7 @@ extension/src/
 proxy/src/     The Worker: request validation, rate limit, prompt, router, Gemini and OpenAI adapters.
 ```
 
-## Two flows to know
+## Three flows to know
 
 ### 1. Detecting that you're stuck (all local)
 
@@ -90,6 +90,42 @@ proxy/src/     The Worker: request validation, rate limit, prompt, router, Gemin
 5. The reply is validated on the Worker **and** in the background, then the card renders
    it with `textContent` only.
 
+### 3. Chatting (LeetCode only)
+
+A conversation about the current problem. It reuses the hint pieces rather than copying them.
+
+1. **Entry points:** the _Chat with Clippy_ button on the hint card (`widget.openChat()`), and
+   the same button in the popup, which sends the tab an `openChat` message (like `askNow`).
+   On a site that isn't opted in, the content script shows the normal one-time consent card
+   first.
+2. **History lives in `content/widget.ts` only**, in memory, and is dropped when the card closes
+   (a late answer for a closed card is ignored). Nothing is stored.
+3. For every message the widget re-reads the page (`getPreview()`), so the model always sees
+   the **latest code and run result**, then calls `chat`. `content/index.ts` turns that into
+   a `chatRequest`: `contextText`, `code`, `language`, `runResult`, the same `problem` stats as
+   hints, and `messages` (the last 10 turns, at most 1,000 characters each, ending with the user).
+4. `background/router.ts` applies **the same gate as hints** (`gate()`: right sender and host, not
+   paused or snoozed, site in the stored `autoHosts`), plus a separate, shorter cooldown
+   (`CHAT_COOLDOWN_MS`, about 1 s, stored apart from the hint one). `allowCode` is added **from
+   stored settings** (`ChatRequestSchema` has no such field, so a page can't send one). The body
+   is kept for _What was sent_ (`kind: 'chat'`) and posted to `/chat` by
+   `background/proxy.ts`.
+5. The Worker's `/chat` route (`proxy/src/handler.ts`) validates `ChatRequestSchema`, applies
+   its **own rate limit** (`CHAT_RATE_LIMITER`, 30 per minute per IP, apart from the 10 per
+   minute for hints), and calls `provider.chat()`. `prompt.ts` builds the system prompt (same
+   tutor persona and untrusted-data rules, conversational, may ask a question back, refuses
+   full solutions unless `allowCode`) and puts the page, run result and code, each in its
+   fenced block, on the **last user turn**. Earlier turns are defused too, so a chat message
+   can't close or forge `<user_code>` and friends. The reply is `{ reply, code? }`; `code` is
+   only offered to the model when `allowCode` is on, and is dropped from the reply otherwise
+   (in the provider, in the handler, and again in the background).
+6. The widget renders messages with `textContent`; code goes in `<pre><code>` with a Copy button.
+   The model's text is never executed or parsed as HTML.
+
+Errors map the same way as for hints (provider 429 → 429, other upstream failures → 502, a
+timeout → 502 `timeout`, no key → 503), and the card shows the same friendly messages inside
+the chat.
+
 ## Read these first
 
 | Priority | File                   | Why                                                         |
@@ -109,17 +145,19 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
 
 ## Where to make common changes
 
-| I want to…                    | Change                                                                                                                        |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Make Clippy ask sooner/later  | `CONFIGS.coding` in `core/detector.ts`, or `BUDGET_MIN` in `core/leetcode.ts`                                                 |
-| Detect a new kind of struggle | Add a `Signal` in `core/signals.ts`, emit it in `content/collectors.ts`, score it in `core/detector.ts`                       |
-| Add a setting                 | `core/prefs.ts` (stored shape) → a message in `shared/messages.ts` → a case in `background/router.ts` → UI in `popup/app.ts`  |
-| Change what is sent           | `core/extract.ts` and `core/redact.ts` (both have tests); new fields go in `shared/messages.ts` **and** `proxy/src/schema.ts` |
-| Change what code mode allows  | `proxy/src/prompt.ts` (rules), `proxy/src/schema.ts` (`codeAllowedInReply`: where code may appear)                            |
-| Change the hint style         | `proxy/src/prompt.ts`                                                                                                         |
-| Swap the LLM provider         | `proxy/src/provider.ts` (implement `LLMProvider`)                                                                             |
-| Tune YouTube                  | Rewind rules in `CONFIGS.video` (`core/detector.ts`); what is sent in `buildVideoContext` (`core/extract.ts`)                 |
-| Support another site          | Add its URL to `shared/sites.ts`, a classifier rule in `core/classifier.ts`, and collectors for its DOM                       |
+| I want to…                    | Change                                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Make Clippy ask sooner/later  | `CONFIGS.coding` in `core/detector.ts`, or `BUDGET_MIN` in `core/leetcode.ts`                                                   |
+| Detect a new kind of struggle | Add a `Signal` in `core/signals.ts`, emit it in `content/collectors.ts`, score it in `core/detector.ts`                         |
+| Add a setting                 | `core/prefs.ts` (stored shape) → a message in `shared/messages.ts` → a case in `background/router.ts` → UI in `popup/app.ts`    |
+| Change what is sent           | `core/extract.ts` and `core/redact.ts` (both have tests); new fields go in `shared/messages.ts` **and** `proxy/src/schema.ts`   |
+| Change what code mode allows  | `proxy/src/prompt.ts` (rules), `proxy/src/schema.ts` (`codeAllowedInReply`: where code may appear)                              |
+| Change the hint style         | `proxy/src/prompt.ts`                                                                                                           |
+| Change how chat answers       | `chatSystemPrompt` / `buildChatMessages` in `proxy/src/prompt.ts`; limits in `shared/messages.ts` **and** `proxy/src/schema.ts` |
+| Change a rate limit           | `proxy/wrangler.toml` (`RATE_LIMITER`, `CHAT_RATE_LIMITER`); local fallbacks in `proxy/src/index.ts`                            |
+| Swap the LLM provider         | `proxy/src/provider.ts` (implement `LLMProvider`: `hint` and `chat`)                                                            |
+| Tune YouTube                  | Rewind rules in `CONFIGS.video` (`core/detector.ts`); what is sent in `buildVideoContext` (`core/extract.ts`)                   |
+| Support another site          | Add its URL to `shared/sites.ts`, a classifier rule in `core/classifier.ts`, and collectors for its DOM                         |
 
 ## Rules the code follows
 
@@ -131,8 +169,13 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
   sets `textContent`.
 - **A page can't turn on code mode.** `allowCode` is not in `HintRequestSchema`, so a
   `hintRequest` that carries one is refused; only the popup can send `setAllowCode`.
+- **A page can't turn on code mode for chat either.** `ChatRequestSchema` has no `allowCode`
+  field; the background adds it from storage, and the proxy strips `code` from any chat reply
+  unless it is on.
 - **No network before opt-in.** Only `background/proxy.ts` makes requests, and only for
-  a `hintRequest` from a host in the stored opt-in list. The message itself can't claim
-  consent.
+  a `hintRequest` or `chatRequest` from a host in the stored opt-in list. The message itself
+  can't claim consent.
+- **Chat is for LeetCode.** `ChatRequestSchema` accepts `pageType: 'coding'` only, and the
+  popup offers the button on coding pages only.
 
 More detail: `.kiro/specs/design.md` (design), `.kiro/steering/` (rules).

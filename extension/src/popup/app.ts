@@ -2,6 +2,7 @@ import { blockedReason } from '../core/prefs';
 import type { PracticeMode } from '../core/leetcode';
 import type {
   AskNowResult,
+  OpenChatResult,
   LastSent,
   Message,
   Result,
@@ -24,6 +25,8 @@ export type PopupApi = {
   activeTab: () => Promise<{ id?: number; url?: string }>;
   tabState: (tabId: number) => Promise<TabState | null>;
   askNow: (tabId: number) => Promise<AskNowResult>;
+  /** Open the chat card in that tab (coding pages only). */
+  openChat: (tabId: number) => Promise<OpenChatResult>;
   reloadTab: (tabId: number) => Promise<void>;
   now: () => number;
   version: string;
@@ -135,6 +138,17 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   }
 
   // ---------- ask on demand ----------
+  async function openChat() {
+    if (tabId === undefined || asking) return;
+    asking = true;
+    askNote = null;
+    render();
+    const r = await api.openChat(tabId);
+    asking = false;
+    askNote = r.ok ? 'Opened. Look at the page for the chat.' : ASK_NOTE[r.reason];
+    render();
+  }
+
   async function askClippy() {
     if (tabId === undefined || asking) return;
     asking = true;
@@ -155,12 +169,19 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       'bulb',
     );
     b.disabled = asking;
+    // Chat is for coding problems only.
+    const chat =
+      tab?.pageType === 'coding'
+        ? btn('Chat with Clippy', () => void openChat(), 'btn wide', 'chat', 'chat')
+        : null;
+    if (chat) chat.disabled = asking;
     return el('div', { class: 'card' }, [
       el('p', {
         class: 'hint',
         text: 'Stuck now? Skip the wait. The hint uses your code and this page.',
       }),
       b,
+      chat,
       askNote ? el('p', { class: 'hint', text: askNote, attrs: { role: 'status' } }) : null,
     ]);
   }
@@ -617,12 +638,23 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       language: str('language'),
       runResult: str('runResult'),
       allowCode: parsed.allowCode === true,
+      chat: Array.isArray(parsed.messages)
+        ? (parsed.messages as unknown[]).flatMap((m) => {
+            const t = m as { role?: unknown; text?: unknown };
+            return typeof t.role === 'string' && typeof t.text === 'string'
+              ? [{ role: t.role, text: t.text }]
+              : [];
+          })
+        : undefined,
     };
     return panel('sent', [
       el('div', { class: 'card' }, [
         el('div', { class: 'row' }, [
           el('h2', { text: 'Last request' }),
-          el('span', { class: 'chip-label', text: LEVEL_LABEL[v.level] }),
+          el('span', {
+            class: 'chip-label',
+            text: v.kind === 'chat' ? 'Chat' : LEVEL_LABEL[v.level ?? 1],
+          }),
         ]),
         el('dl', { class: 'meta' }, [
           el('dt', { text: 'Sent' }),
@@ -745,7 +777,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
             }),
             el('p', {
               class: 'host',
-              text: 'Skips the learning step: a level 3 hint includes the full code.',
+              text: 'Skips the learning step: a level 3 hint, and chat replies you ask for, include the full code.',
             }),
           ]),
           toggle({

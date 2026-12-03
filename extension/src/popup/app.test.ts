@@ -62,6 +62,7 @@ function fake(overrides: Partial<PopupApi> = {}) {
     tabState: async () => tabState,
     reloadTab: async () => {},
     askNow: async () => ({ ok: true }),
+    openChat: async () => ({ ok: true }),
     now: () => NOW,
     version: '0.1.0',
     ...overrides,
@@ -102,6 +103,102 @@ describe('popup: ask Clippy now', () => {
     askButton()!.click();
     await flush();
     expect(root.textContent).toContain('already showing a hint');
+  });
+});
+
+describe('popup: chat with Clippy', () => {
+  const chatButton = () =>
+    [...root.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Chat with Clippy',
+    );
+  const askButton = () =>
+    [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Ask Clippy'),
+    );
+
+  it('sits next to "Ask Clippy for a hint" on a coding page', async () => {
+    const { api } = fake();
+    await mountPopup(root, api).init();
+    expect(chatButton()).toBeDefined();
+    expect(chatButton()!.parentElement).toBe(askButton()!.parentElement);
+  });
+
+  it('sends the tab message to the open tab, and tells you where to look', async () => {
+    const openChat = vi.fn(async () => ({ ok: true as const }));
+    const askNow = vi.fn(async () => ({ ok: true as const }));
+    const { api } = fake({ openChat, askNow });
+    await mountPopup(root, api).init();
+    chatButton()!.click();
+    await flush();
+    expect(openChat).toHaveBeenCalledOnce();
+    expect(openChat).toHaveBeenCalledWith(1);
+    expect(askNow).not.toHaveBeenCalled();
+    expect(root.textContent).toContain('Look at the page for the chat');
+  });
+
+  it('the hint button still asks for a hint, not a chat', async () => {
+    const openChat = vi.fn(async () => ({ ok: true as const }));
+    const askNow = vi.fn(async () => ({ ok: true as const }));
+    const { api } = fake({ openChat, askNow });
+    await mountPopup(root, api).init();
+    askButton()!.click();
+    await flush();
+    expect(askNow).toHaveBeenCalledWith(1);
+    expect(openChat).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['off', 'Clippy is paused'],
+    ['snoozed', 'Clippy is snoozed'],
+    ['suppressed', 'Help is off for this site'],
+    ['busy', 'already showing a hint'],
+    ['no_page', 'Reload this page'],
+  ] as const)('says why nothing happened: %s', async (reason, text) => {
+    const { api } = fake({ openChat: async () => ({ ok: false as const, reason }) });
+    await mountPopup(root, api).init();
+    chatButton()!.click();
+    await flush();
+    expect(root.textContent).toContain(text);
+  });
+
+  it('is disabled together with the hint button while a request is being made', async () => {
+    let finish: () => void = () => {};
+    const openChat = vi.fn(
+      () => new Promise<{ ok: true }>((r) => (finish = () => r({ ok: true as const }))),
+    );
+    const { api } = fake({ openChat });
+    await mountPopup(root, api).init();
+    chatButton()!.click();
+    await flush();
+    expect(chatButton()!.disabled).toBe(true);
+    const asking = [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Asking Clippy'),
+    );
+    expect(asking?.disabled).toBe(true);
+    chatButton()!.click(); // a second click while waiting does nothing
+    expect(openChat).toHaveBeenCalledOnce();
+    finish();
+    await flush();
+    expect(chatButton()!.disabled).toBe(false);
+  });
+
+  it('is not offered off LeetCode: not on YouTube, nor on a page Clippy does not watch', async () => {
+    const video: TabState = { ...tabState, pageType: 'video', problem: null };
+    const { api } = fake({
+      tabState: async () => video,
+      activeTab: async () => ({ id: 1, url: 'https://www.youtube.com/watch?v=abc' }),
+    });
+    await mountPopup(root, api).init();
+    expect(chatButton()).toBeUndefined();
+
+    document.body.replaceChildren((root = document.createElement('div')));
+    document.body.append(root);
+    const other = fake({
+      tabState: async () => null,
+      activeTab: async () => ({ id: 1, url: 'https://example.com/' }),
+    });
+    await mountPopup(root, other.api).init();
+    expect(chatButton()).toBeUndefined();
   });
 });
 
@@ -227,6 +324,58 @@ describe('popup: what was sent', () => {
     expect(view.textContent).toContain('Latest run result');
     expect(view.textContent).toContain('Expected: [0,1]');
     expect(root.querySelector('img')).toBeNull();
+  });
+
+  it('shows a chat request as a conversation, with the code and run result, as text only', async () => {
+    const PAYLOAD = '<img src=x onerror=alert(1)>';
+    const chat: LastSent = {
+      at: NOW,
+      host: 'leetcode.com',
+      pageType: 'coding',
+      kind: 'chat',
+      body: JSON.stringify({
+        contextText: 'Title: Two Sum',
+        code: '1: for (;;) {}',
+        language: 'javascript',
+        runResult: 'Wrong Answer',
+        messages: [
+          { role: 'user', text: `what is wrong? ${PAYLOAD}` },
+          { role: 'assistant', text: 'Look at line 1.' },
+          { role: 'user', text: 'and now?' },
+        ],
+        allowCode: true,
+      }),
+    };
+    const { api } = fake({
+      send: async (m) =>
+        m.type === 'getLastSent'
+          ? { ok: true, lastSent: chat }
+          : { ok: true, status: statusFor({ ...DEFAULT_PREFS }, 'leetcode.com', NOW) },
+    });
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-sent')!.click();
+    await flush();
+    const view = q('[data-testid="sent-text"]')!;
+    expect(root.textContent).toContain('Chat');
+    expect(view.textContent).toContain('Your chat messages');
+    expect(view.textContent).toContain('3 messages');
+    expect(view.textContent).toContain(`You: what is wrong? ${PAYLOAD}`);
+    expect(view.textContent).toContain('Clippy: Look at line 1.');
+    expect(view.textContent).toContain('Your code (javascript)');
+    expect(view.textContent).toContain('Latest run result');
+    expect(view.textContent).toContain('Code mode was on: a reply can include full code.');
+    expect(root.querySelector('img')).toBeNull();
+    // The exact bytes are there too, so nothing is hidden.
+    expect(root.querySelector('pre.raw')?.textContent).toBe(chat.body);
+  });
+
+  it('a hint request is still labelled with its level, not as a chat', async () => {
+    const { api } = fake();
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-sent')!.click();
+    await flush();
+    expect(root.querySelector('.chip-label')?.textContent).not.toBe('Chat');
+    expect(root.textContent).not.toContain('Your chat messages');
   });
 
   it('clear data empties it', async () => {

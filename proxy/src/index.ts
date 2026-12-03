@@ -13,13 +13,16 @@ export interface Env {
   OPENAI_MODEL?: string;
   /** Older name for OPENAI_MODEL, still read so existing .dev.vars files keep working. */
   MODEL?: string;
-  /** Comma-separated Chrome extension IDs allowed to call /hint. */
+  /** Comma-separated Chrome extension IDs allowed to call /hint and /chat. */
   ALLOWED_EXTENSION_IDS?: string;
   /** Workers Rate Limiting binding (wrangler.toml). Absent in local dev. */
   RATE_LIMITER?: RateLimitBinding;
+  /** Separate, higher bucket for /chat. Absent in local dev. */
+  CHAT_RATE_LIMITER?: RateLimitBinding;
 }
 
 const fallbackLimiter = createRateLimiter(10, 60_000);
+const fallbackChatLimiter = createRateLimiter(30, 60_000);
 const log = (e: LogEntry) => console.log(JSON.stringify(e));
 
 export default {
@@ -31,6 +34,9 @@ export default {
       providerName: selected?.name,
       now: Date.now,
       limiter: env.RATE_LIMITER ? bindingLimiter(env.RATE_LIMITER) : fallbackLimiter,
+      chatLimiter: env.CHAT_RATE_LIMITER
+        ? bindingLimiter(env.CHAT_RATE_LIMITER)
+        : fallbackChatLimiter,
       allowedExtensionIds: (env.ALLOWED_EXTENSION_IDS ?? '')
         .split(',')
         .map((s) => s.trim())

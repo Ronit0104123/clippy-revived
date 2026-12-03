@@ -1,5 +1,6 @@
-import { HintResponseSchema } from '../shared/messages';
-import type { HintOutcome } from './router';
+import { type ZodType } from 'zod';
+import { ChatResponseSchema, HintResponseSchema, type HintError } from '../shared/messages';
+import type { ChatOutcome, HintOutcome } from './router';
 
 // Talks to the Cloudflare Worker. The only network code in the extension.
 
@@ -8,14 +9,17 @@ export const PROXY_URL: string = typeof __PROXY_URL__ === 'string' ? __PROXY_URL
 
 const TIMEOUT_MS = 20_000;
 
-export async function sendToProxy(
+/** POST `body` to one proxy route and validate the reply with `schema`. */
+async function post<T>(
+  path: '/hint' | '/chat',
   body: string,
-  fetchFn: typeof fetch = fetch,
-): Promise<HintOutcome> {
+  schema: ZodType<T>,
+  fetchFn: typeof fetch,
+): Promise<{ ok: true; data: T } | { ok: false; error: HintError }> {
   if (!PROXY_URL) return { ok: false, error: 'not_configured' };
   let res: Response;
   try {
-    res = await fetchFn(new URL('/hint', PROXY_URL), {
+    res = await fetchFn(new URL(path, PROXY_URL), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body,
@@ -34,8 +38,24 @@ export async function sendToProxy(
       .catch(() => undefined);
     return { ok: false, error: code === 'timeout' ? 'timeout' : 'bad_response' };
   }
-  const parsed = HintResponseSchema.safeParse(await res.json().catch(() => null));
-  return parsed.success ? { ok: true, hint: parsed.data } : { ok: false, error: 'bad_response' };
+  const parsed = schema.safeParse(await res.json().catch(() => null));
+  return parsed.success ? { ok: true, data: parsed.data } : { ok: false, error: 'bad_response' };
+}
+
+export async function sendToProxy(
+  body: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<HintOutcome> {
+  const r = await post('/hint', body, HintResponseSchema, fetchFn);
+  return r.ok ? { ok: true, hint: r.data } : r;
+}
+
+export async function sendChatToProxy(
+  body: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<ChatOutcome> {
+  const r = await post('/chat', body, ChatResponseSchema, fetchFn);
+  return r.ok ? { ok: true, chat: r.data } : r;
 }
 
 export async function checkProxy(fetchFn: typeof fetch = fetch) {

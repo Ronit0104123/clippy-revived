@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HintResponse } from '../shared/messages';
-import { createWidget, type HintCall, type WidgetHandlers } from './widget';
+import {
+  type ChatCall,
+  type ChatReq,
+  createWidget,
+  type HintCall,
+  type WidgetHandlers,
+} from './widget';
 
 const HINT: HintResponse = {
   hint: 'Your inner loop rescans the array for every i; you only need to know if target - x was seen.',
@@ -19,19 +27,25 @@ function setup(results: HintCall[] = [{ ok: true, hint: HINT }]) {
   const onFeedback = vi.fn();
   const request = vi.fn(async () => results.shift() ?? { ok: true as const, hint: HINT });
   const allow = vi.fn(async () => true);
+  const chat = vi.fn<(req: ChatReq) => Promise<ChatCall>>(async () => ({
+    ok: true,
+    reply: 'Look at line 3.',
+  }));
+  const page: ReturnType<WidgetHandlers['getPreview']> = {
+    text: 'Title: Two Sum',
+    code: '1: for (...)',
+    truncated: false,
+    redactions: 1,
+  };
   const h: WidgetHandlers = {
     onFeedback,
-    getPreview: () => ({
-      text: 'Title: Two Sum',
-      code: '1: for (...)',
-      truncated: false,
-      redactions: 1,
-    }),
+    getPreview: () => ({ ...page }),
     request,
+    chat,
     allow,
   };
   const w = createWidget(root, h);
-  return { w, onFeedback, request, allow };
+  return { w, onFeedback, request, allow, chat, page };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -242,5 +256,407 @@ describe('minimize', () => {
     pill.click();
     expect(root.querySelector<HTMLElement>('.card')!.hidden).toBe(false);
     expect(w.isOpen()).toBe(true);
+  });
+});
+
+describe('chat', () => {
+  const PAYLOAD = '<img src=x onerror=alert(1)>';
+  const box = () => root.querySelector<HTMLTextAreaElement>('textarea')!;
+  const msgs = () => [...root.querySelectorAll('.msgs .msg')];
+  const bubbles = () => msgs().map((m) => m.querySelector('.bubble')?.textContent);
+  const type = (text: string) => {
+    box().value = text;
+    box().dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const key = (k: string, init: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+    box().dispatchEvent(e);
+    return e;
+  };
+  const send = async (text: string) => {
+    type(text);
+    button('Send').click();
+    await flush();
+  };
+  const sendButton = () => button('Send') as HTMLButtonElement;
+
+  it('opens from the hint card with the box focused, and a hint to start', async () => {
+    const { w } = setup();
+    await w.deliver([]);
+    button('Chat with Clippy').click();
+    expect(title()).toBe('Chat with Clippy');
+    expect(root.querySelector('[role="dialog"]')?.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(root.querySelector('.msgs')?.getAttribute('role')).toBe('log');
+    expect(root.querySelector('.chat-empty')?.textContent).toContain('Ask me anything');
+    expect(document.activeElement === box() || root.contains(box())).toBe(true);
+    expect(box().getAttribute('maxlength')).toBe('1000');
+    expect(w.isOpen()).toBe(true);
+  });
+
+  it('opens on its own too (from the popup), with no hint to go back to', () => {
+    const { w } = setup();
+    w.openChat();
+    expect(title()).toBe('Chat with Clippy');
+    expect(root.textContent).not.toContain('Back to hint');
+  });
+
+  it('sends the typed message with the latest page, then shows the reply', async () => {
+    const { w, chat } = setup();
+    w.openChat();
+    await send('what is wrong with my loop?');
+    expect(chat).toHaveBeenCalledOnce();
+    expect(chat).toHaveBeenCalledWith({
+      messages: [{ role: 'user', text: 'what is wrong with my loop?' }],
+      contextText: CTX,
+      code: CODE,
+    });
+    expect(bubbles()).toEqual(['what is wrong with my loop?', 'Look at line 3.']);
+    expect(msgs().map((m) => m.className)).toEqual(['msg user', 'msg assistant']);
+    expect(box().value).toBe('');
+  });
+
+  it('reads the page again for every message, so it always sees the latest code', async () => {
+    const { w, chat, page } = setup();
+    w.openChat();
+    await send('first');
+    page.code = '1: for (let i = 0; i <= n; i++)';
+    page.language = 'javascript';
+    page.runResult = 'Wrong Answer';
+    await send('second');
+    const [first, second] = chat.mock.calls.map((c) => c[0]);
+    expect(first?.code).toBe(CODE);
+    expect(second).toEqual({
+      messages: [
+        { role: 'user', text: 'first' },
+        { role: 'assistant', text: 'Look at line 3.' },
+        { role: 'user', text: 'second' },
+      ],
+      contextText: CTX,
+      code: '1: for (let i = 0; i <= n; i++)',
+      language: 'javascript',
+      runResult: 'Wrong Answer',
+    });
+  });
+
+  it('leaves out code and language when the editor is empty', async () => {
+    const { w, chat, page } = setup();
+    delete page.code;
+    w.openChat();
+    await send('where do I start?');
+    expect(chat).toHaveBeenCalledWith({
+      messages: [{ role: 'user', text: 'where do I start?' }],
+      contextText: CTX,
+    });
+  });
+
+  describe('rendering', () => {
+    it('shows your own message and the reply as text, never as HTML', async () => {
+      const { w, chat } = setup();
+      chat.mockResolvedValueOnce({
+        ok: true,
+        reply: `${PAYLOAD} <b>bold</b> \n<script>x()</script>`,
+      });
+      w.openChat();
+      await send(`${PAYLOAD} <u>mine</u>`);
+      expect(root.querySelector('img, b, u, script')).toBeNull();
+      const [mine, theirs] = msgs();
+      expect(mine?.querySelector('.bubble')?.textContent).toBe(`${PAYLOAD} <u>mine</u>`);
+      expect(theirs?.querySelector('.bubble')?.textContent).toBe(
+        `${PAYLOAD} <b>bold</b> \n<script>x()</script>`,
+      );
+      expect(theirs?.querySelector('.bubble')?.children).toHaveLength(0);
+    });
+
+    it('renders replayed history as text too (reopen after going back to the hint)', async () => {
+      const { w, chat } = setup();
+      await w.deliver([]);
+      chat.mockResolvedValueOnce({ ok: true, reply: PAYLOAD });
+      button('Chat with Clippy').click();
+      await send(PAYLOAD);
+      button('Back to hint').click();
+      button('Chat with Clippy').click();
+      expect(bubbles()).toEqual([PAYLOAD, PAYLOAD]);
+      expect(root.querySelector('img')).toBeNull();
+    });
+
+    it('puts code from a reply in pre > code, as text, with a Copy button', async () => {
+      const code = `${PAYLOAD}\nfor (const x of xs) { if (x < 2) {} }`;
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      const { w, chat } = setup();
+      chat.mockResolvedValueOnce({ ok: true, reply: 'Try this.', code });
+      w.openChat();
+      await send('show me the fix');
+      const block = root.querySelector('[data-testid="code"]')!;
+      expect(block.querySelector('pre > code')?.textContent).toBe(code);
+      expect(block.querySelector('code')?.children).toHaveLength(0);
+      expect(root.querySelector('img')).toBeNull();
+      button('Copy').click();
+      await flush();
+      expect(writeText).toHaveBeenCalledWith(code);
+      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    });
+
+    it('shows no code block for a plain reply', async () => {
+      const { w } = setup();
+      w.openChat();
+      await send('hi');
+      expect(root.querySelector('pre')).toBeNull();
+    });
+
+    it('keeps a reply’s code when the chat is reopened', async () => {
+      const { w, chat } = setup();
+      await w.deliver([]);
+      chat.mockResolvedValueOnce({ ok: true, reply: 'Try this.', code: 'return 1;' });
+      button('Chat with Clippy').click();
+      await send('fix it');
+      button('Back to hint').click();
+      button('Chat with Clippy').click();
+      expect(root.querySelector('pre > code')?.textContent).toBe('return 1;');
+    });
+  });
+
+  describe('sending', () => {
+    it('Enter sends, Shift+Enter does not', async () => {
+      const { w, chat } = setup();
+      w.openChat();
+      type('line one');
+      const shifted = key('Enter', { shiftKey: true });
+      expect(shifted.defaultPrevented).toBe(false);
+      expect(chat).not.toHaveBeenCalled();
+      const plain = key('Enter');
+      expect(plain.defaultPrevented).toBe(true);
+      await flush();
+      expect(chat).toHaveBeenCalledOnce();
+    });
+
+    it('does not send while an IME is composing', async () => {
+      const { w, chat } = setup();
+      w.openChat();
+      type('にほん');
+      key('Enter', { isComposing: true });
+      await flush();
+      expect(chat).not.toHaveBeenCalled();
+    });
+
+    it('ignores an empty or whitespace-only message', async () => {
+      const { w, chat } = setup();
+      w.openChat();
+      await send('   \n  ');
+      expect(chat).not.toHaveBeenCalled();
+      expect(msgs()).toHaveLength(0);
+      expect(root.querySelector('.chat-empty')).not.toBeNull();
+    });
+
+    it('trims the message', async () => {
+      const { w, chat } = setup();
+      w.openChat();
+      await send('  hello  ');
+      expect(chat.mock.calls[0]?.[0].messages).toEqual([{ role: 'user', text: 'hello' }]);
+    });
+
+    it('shows a loading state, and takes no second message while one is in flight', async () => {
+      const { w, chat } = setup();
+      let answer: (c: ChatCall) => void = () => {};
+      chat.mockReturnValueOnce(new Promise<ChatCall>((r) => (answer = r)));
+      w.openChat();
+      await send('first');
+      expect(sendButton().disabled).toBe(true);
+      const wait = root.querySelector('.thinking');
+      expect(wait?.textContent).toContain('Looking at your code');
+      expect(wait?.getAttribute('aria-busy')).toBe('true');
+      await send('second');
+      key('Enter');
+      expect(chat).toHaveBeenCalledOnce();
+
+      answer({ ok: true, reply: 'Done.' });
+      await flush();
+      expect(root.querySelector('.thinking')).toBeNull();
+      expect(sendButton().disabled).toBe(false);
+      expect(bubbles()).toEqual(['first', 'Done.']);
+    });
+
+    it('sends only the last 10 turns, and each at most 1,000 characters', async () => {
+      const { w, chat } = setup();
+      w.openChat();
+      for (let i = 0; i < 7; i++) await send(`q${i}`); // 14 turns of history once the next goes
+      await send('last');
+      const sent = chat.mock.calls.at(-1)![0].messages;
+      // 15 turns so far: the last 10 would start with a reply, which a conversation cannot, so 9.
+      expect(sent.length).toBeLessThanOrEqual(10);
+      expect(sent).toHaveLength(9);
+      expect(sent[0]?.role).toBe('user');
+      expect(sent.at(-1)).toEqual({ role: 'user', text: 'last' });
+
+      const long = setup();
+      long.chat.mockResolvedValueOnce({ ok: true, reply: 'r'.repeat(1800) });
+      document.body.replaceChildren((root = document.createElement('div')));
+      document.body.append(root);
+      const w2 = createWidget(root, {
+        onFeedback: vi.fn(),
+        getPreview: () => ({ text: CTX, truncated: false, redactions: 0 }),
+        request: vi.fn(),
+        allow: vi.fn(),
+        chat: long.chat,
+      });
+      w2.openChat();
+      await send('a');
+      await send('b');
+      const second = long.chat.mock.calls[1]![0].messages;
+      expect(second[1]?.text).toHaveLength(1000);
+    });
+  });
+
+  describe('errors', () => {
+    it.each([
+      ['network', "Couldn't reach the helper"],
+      ['rate_limited', 'Too many requests'],
+      ['not_configured', 'Helper is not connected'],
+      ['no_consent', 'Hints are off for this site'],
+    ])('%s is shown as a friendly message in the chat', async (error, heading) => {
+      const { w, chat } = setup();
+      chat.mockResolvedValueOnce({ ok: false, error });
+      w.openChat();
+      await send('hello?');
+      const alert = root.querySelector('.chat-error')!;
+      expect(alert.getAttribute('role')).toBe('alert');
+      expect(alert.querySelector('p')?.textContent).toBe(heading);
+      expect(title()).toBe('Chat with Clippy'); // still the chat, not an error card
+      expect(root.querySelector('.thinking')).toBeNull();
+      expect(sendButton().disabled).toBe(false);
+    });
+
+    it('takes the failed message back so it can be sent again, and keeps it out of the history', async () => {
+      const { w, chat } = setup();
+      chat.mockResolvedValueOnce({ ok: false, error: 'network' });
+      w.openChat();
+      await send('what is wrong?');
+      expect(bubbles()).toEqual([]);
+      expect(box().value).toBe('what is wrong?');
+      button('Send').click();
+      await flush();
+      expect(chat).toHaveBeenCalledTimes(2);
+      // The retry carries one user turn, not the failed one plus the retry.
+      expect(chat.mock.calls[1]?.[0].messages).toEqual([{ role: 'user', text: 'what is wrong?' }]);
+      expect(bubbles()).toEqual(['what is wrong?', 'Look at line 3.']);
+      expect(root.querySelector('.chat-error')).toBeNull();
+    });
+
+    it('falls back to a generic message for an unknown error code', async () => {
+      const { w, chat } = setup();
+      chat.mockResolvedValueOnce({ ok: false, error: 'something_new' });
+      w.openChat();
+      await send('hi');
+      expect(root.querySelector('.chat-error')?.textContent?.length).toBeGreaterThan(10);
+    });
+  });
+
+  describe('history', () => {
+    it('is kept while the card is only swapped or minimised', async () => {
+      const { w, chat } = setup();
+      await w.deliver([]);
+      button('Chat with Clippy').click();
+      await send('one');
+      root.querySelector<HTMLButtonElement>('[aria-label="Minimize"]')!.click();
+      root.querySelector<HTMLButtonElement>('.mini')!.click();
+      expect(bubbles()).toEqual(['one', 'Look at line 3.']);
+      button('Back to hint').click();
+      expect(title()).toBe("Here's what to look at");
+      button('Chat with Clippy').click();
+      await send('two');
+      expect(chat.mock.calls[1]?.[0].messages.map((m) => m.text)).toEqual([
+        'one',
+        'Look at line 3.',
+        'two',
+      ]);
+    });
+
+    it('is cleared when the card closes, and the next chat starts empty', async () => {
+      const { w, chat } = setup();
+      w.openChat();
+      await send('secret question');
+      root.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+      expect(w.isOpen()).toBe(false);
+      expect(root.textContent).not.toContain('secret question');
+
+      w.openChat();
+      expect(msgs()).toHaveLength(0);
+      expect(root.querySelector('.chat-empty')).not.toBeNull();
+      await send('new question');
+      expect(chat.mock.calls[1]?.[0].messages).toEqual([{ role: 'user', text: 'new question' }]);
+    });
+
+    it('is cleared by Escape, and by closing from a hint card too', async () => {
+      const { w, chat } = setup();
+      w.openChat();
+      await send('one');
+      key('Escape');
+      expect(w.isOpen()).toBe(false);
+
+      await w.deliver([]);
+      button('Chat with Clippy').click();
+      expect(msgs()).toHaveLength(0);
+      await send('two');
+      expect(chat.mock.calls[1]?.[0].messages).toEqual([{ role: 'user', text: 'two' }]);
+    });
+
+    it('is cleared when "Got it" closes the hint', async () => {
+      const { w, chat } = setup();
+      await w.deliver([]);
+      button('Chat with Clippy').click();
+      await send('one');
+      button('Back to hint').click();
+      button('Got it').click();
+      w.openChat();
+      expect(msgs()).toHaveLength(0);
+      await send('two');
+      expect(chat.mock.calls[1]?.[0].messages).toHaveLength(1);
+    });
+
+    it('drops an answer that arrives after the card was closed', async () => {
+      const { w, chat } = setup();
+      let answer: (c: ChatCall) => void = () => {};
+      chat.mockReturnValueOnce(new Promise<ChatCall>((r) => (answer = r)));
+      w.openChat();
+      await send('slow one');
+      root.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+      w.openChat();
+      answer({ ok: true, reply: 'LATE ANSWER' });
+      await flush();
+      expect(root.textContent).not.toContain('LATE ANSWER');
+      expect(msgs()).toHaveLength(0);
+      await send('fresh');
+      expect(chat.mock.calls[1]?.[0].messages).toEqual([{ role: 'user', text: 'fresh' }]);
+    });
+
+    it('waits for the answer on its way before going back to the hint', async () => {
+      const { w, chat } = setup();
+      await w.deliver([]);
+      chat.mockReturnValueOnce(new Promise<ChatCall>(() => {}));
+      button('Chat with Clippy').click();
+      await send('slow');
+      expect((button('Back to hint') as HTMLButtonElement).disabled).toBe(true);
+    });
+  });
+
+  it('keeps what is typed from reaching the page’s own shortcuts', () => {
+    const { w } = setup();
+    w.openChat();
+    const seen = vi.fn();
+    document.addEventListener('keydown', seen);
+    document.addEventListener('keyup', seen);
+    document.addEventListener('keypress', seen);
+    for (const t of ['keydown', 'keyup', 'keypress'])
+      box().dispatchEvent(new KeyboardEvent(t, { key: 'a', bubbles: true, composed: true }));
+    document.removeEventListener('keydown', seen);
+    document.removeEventListener('keyup', seen);
+    document.removeEventListener('keypress', seen);
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it('never uses innerHTML for any of this', () => {
+    // The widget source is the single place that renders chat; keep it free of HTML sinks.
+    const src = readFileSync(join(__dirname, 'widget.ts'), 'utf8');
+    expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
   });
 });

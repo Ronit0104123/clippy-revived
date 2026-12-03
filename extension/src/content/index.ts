@@ -6,6 +6,7 @@ import { blockedReason, effectiveScale } from '../core/prefs';
 import type { Signal } from '../core/signals';
 import {
   type AskNowResult,
+  type OpenChatResult,
   type PageType,
   type Status,
   TabMessageSchema,
@@ -31,6 +32,7 @@ const SENDS: Partial<Record<PageType, string[]>> = {
     'The problem statement',
     'Your code, with line numbers',
     'Your latest failing test result, time spent and failed runs',
+    'If you chat with Clippy: your messages, and your current code each time',
     'Emails, keys and long numbers are removed first',
   ],
   video: [
@@ -40,7 +42,8 @@ const SENDS: Partial<Record<PageType, string[]>> = {
   ],
 };
 const RECENT_MAX = 6;
-const CODE_MODE_NOTE = 'Code mode is on: a level 3 reply can include the full code';
+const CODE_MODE_NOTE =
+  'Code mode is on: a level 3 hint, or a chat reply, can include the full code';
 
 async function main() {
   if (chrome.extension.inIncognitoContext) return;
@@ -96,6 +99,34 @@ async function main() {
     onFeedback: (action) => void send({ type: 'feedback', action, pageType }).then(refreshStatus),
     getPreview: () =>
       video ? buildVideoContext(video.info()) : extractContext(document, pageType),
+    chat: async ({ messages, contextText, code, language, runResult }) => {
+      const p = problem?.get();
+      const r = await send({
+        type: 'chatRequest',
+        payload: {
+          host: location.hostname,
+          pageType: 'coding',
+          contextText,
+          ...(code ? { code } : {}),
+          ...(code && language ? { language } : {}),
+          ...(runResult ? { runResult } : {}),
+          ...(p
+            ? {
+                problem: {
+                  difficulty: p.difficulty,
+                  minutes: Math.floor(p.activeMs / 60_000),
+                  failedRuns: p.failedRuns,
+                  practiceMode: mode(),
+                },
+              }
+            : {}),
+          messages,
+        },
+      });
+      if (r.ok && r.chat)
+        return { ok: true, reply: r.chat.reply, ...(r.chat.code ? { code: r.chat.code } : {}) };
+      return { ok: false, error: r.ok ? 'bad_response' : r.error };
+    },
     allow: async () => {
       const r = await send({ type: 'setAutoHints', allowed: true });
       if (r.ok && r.status) status = r.status;
@@ -161,6 +192,23 @@ async function main() {
     return { ok: true };
   }
 
+  /**
+   * "Chat with Clippy" in the popup. Coding pages only. Off, snooze and the per-site switch
+   * still win, and a site that has not been turned on gets the consent card first.
+   */
+  function openChat(): OpenChatResult {
+    const blocked = reason();
+    if (blocked) return { ok: false, reason: blocked };
+    if (pageType !== 'coding') return { ok: false, reason: 'no_page' };
+    if (widget.isPending()) return { ok: false, reason: 'busy' };
+    if (!status?.autoHints) {
+      help(['You asked to chat with Clippy']);
+      return { ok: true };
+    }
+    widget.openChat();
+    return { ok: true };
+  }
+
   const renderHud = createHud(root, {
     forcePrompt: () => help(detector.evaluate(Date.now()).score.evidence),
     reset: () => {
@@ -192,6 +240,10 @@ async function main() {
     if (sender.id !== chrome.runtime.id || !msg.success) return false;
     if (msg.data.type === 'askNow') {
       sendResponse(askNow());
+      return false;
+    }
+    if (msg.data.type === 'openChat') {
+      sendResponse(openChat());
       return false;
     }
     const ev = detector.evaluate(Date.now());

@@ -37,6 +37,12 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
    hints. The Walkthrough (level 3) then also includes the corrected code (or a complete
    solution if you have none) in a code block with a **Copy** button. It skips the learning
    step, so it is your call. Only the popup can change it; a page can't.
+6. **Chat with Clippy (LeetCode only).** Prefer to ask? Press **Chat with Clippy** on the hint
+   card, or in the popup next to _Ask Clippy for a hint_. Ask things like "what is wrong with
+   my loop?" and Clippy answers about your code as it is _right now_ (it re-reads your editor
+   and latest failing test with every message), may ask a question back, and refers to lines.
+   It won't give you the full solution unless code mode is on, and then only when you ask for
+   it. The conversation lives in the page's memory and is dropped when you close the card.
 
 ## Kiro features used
 
@@ -88,13 +94,13 @@ To point the extension at a deployed proxy, set `PROXY_URL` in a repo-root `.env
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and which files to read first.
 
-| Path                       | What                                                                   |
-| -------------------------- | ---------------------------------------------------------------------- |
-| `extension/src/core`       | Pure logic: detector, classifier, context extraction, redaction, prefs |
-| `extension/src/content`    | Signal collectors, on-page helper card, debug overlay                  |
-| `extension/src/background` | Validated message router, proxy client, per-site opt-in                |
-| `extension/src/popup`      | Popup UI (Home, What was sent, Settings)                               |
-| `proxy/`                   | Cloudflare Worker: validation, rate limit, prompt, Gemini adapter      |
+| Path                       | What                                                                                     |
+| -------------------------- | ---------------------------------------------------------------------------------------- |
+| `extension/src/core`       | Pure logic: detector, classifier, context extraction, redaction, prefs                   |
+| `extension/src/content`    | Signal collectors, on-page helper card, debug overlay                                    |
+| `extension/src/background` | Validated message router, proxy client, per-site opt-in                                  |
+| `extension/src/popup`      | Popup UI (Home, What was sent, Settings)                                                 |
+| `proxy/`                   | Cloudflare Worker: `/hint` and `/chat`, validation, rate limits, prompts, Gemini adapter |
 
 ## Permissions justification
 
@@ -120,14 +126,21 @@ is disabled in the manifest.
   (capped at 6,000 characters), and your latest failing test result: input, output,
   expected and error (capped at 1,500 characters). The request also says whether code
   mode is on. The proxy logs no content.
+- **If you chat (LeetCode only):** each message you send goes with the conversation so far
+  (the last 10 turns, 1,000 characters each) and, **every time**, your current code, latest
+  failing test and the problem text, redacted exactly as for hints. There is no chat on
+  YouTube. The chat history is kept in the page's memory only and is dropped when you close
+  the card; the extension keeps nothing but the latest exchange for _What was sent_. Chat uses
+  the same per-site opt-in as hints.
 - **You can audit it:** the opt-in card shows the exact text, and the popup's
-  _What was sent_ tab keeps the last request until the browser closes.
+  _What was sent_ tab keeps the last request (a hint or a chat message, with the whole
+  conversation that went with it) until the browser closes.
 - **On YouTube** only the video title, channel, the time range you keep re-watching,
   captions from that part (if CC is on) and a short piece of the description are sent —
   never comments or recommendations. Captions are kept in memory only.
 - **Never sent:** password, payment, email, and other sensitive fields; the full URL
   (only the host); incognito tabs are excluded entirely.
-- **Code mode:** off unless you turn it on. When on, a level 3 reply can contain code. Your
+- **Code mode:** off unless you turn it on. When on, a level 3 hint or a chat reply can contain code. Your
   code is redacted exactly as before; the only change is what the model may write back, and
   the proxy drops any code it returns while the mode is off.
 - **Control:** global on/off, snooze 30 min, per-site "don't ask again", and code mode.

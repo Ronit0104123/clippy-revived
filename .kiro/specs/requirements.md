@@ -59,7 +59,12 @@ alternative. So consent is asked **once per site**, then hints are direct.
 4. Hint ladder: 1 nudge (what's wrong, no technique named) → 2 approach (technique and
    why) → 3 walkthrough (pseudocode-level; final code only when the user turned on code mode, which is off by default). Earlier hints are sent along
    so the next level adds something new.
-5. Feedback: **Got it** (lowers the threshold slightly), **Too early** (raises it),
+5. **Chat (LeetCode only).** The user can open a chat about the current problem from the hint
+   card or the popup. Same opt-in, gates and untrusted-data handling as hints. Every message
+   re-sends the current code and run result so answers match what is on screen; the opt-in card
+   and _What was sent_ say so. History stays in the page's memory and is cleared when the card
+   closes. No full solutions unless code mode is on. Not available on YouTube.
+6. Feedback: **Got it** (lowers the threshold slightly), **Too early** (raises it),
    **Not helpful**, **Snooze 30 min**.
 
 ## LLM usage policy

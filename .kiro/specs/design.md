@@ -79,6 +79,26 @@ type HintResponse = {
 };
 ```
 
+```ts
+type ChatRequest = {
+  // content → background; LeetCode only (pageType is always "coding"); same opt-in gate as hints
+  host: string;
+  pageType: 'coding';
+  contextText: string; // same fields as HintRequest, re-read from the page for every message
+  code?: string;
+  language?: string;
+  runResult?: string;
+  problem?: ProblemContext;
+  messages: Array<{ role: 'user' | 'assistant'; text: string }>; // 1-10 turns, <= 1000 chars each, last is the user's
+};
+
+type ChatResponse = {
+  // proxy → background → widget
+  reply: string; // <= 2000 chars, plain text
+  code?: string; // only when the user turned on code mode
+};
+```
+
 ## Message protocol (all zod-validated)
 
 - popup ⇄ background: `{ type: 'getStatus' }`, `{ type: 'setEnabled', enabled }`
@@ -86,7 +106,10 @@ type HintResponse = {
   `{ type: 'hintRequest', payload: HintRequest }`,
   `{ type: 'setAutoHints', allowed }` (host comes from the sender tab),
   `{ type: 'feedback', action: 'helpful' | 'biggerHint' | 'notNow' | 'notHelpful' | 'snooze' | 'neverThisSite' }`
-- background → proxy: `POST { contextText, code?, language?, runResult?, allowCode, pageType, level, problem?, previous? }` → `{ hint, steps, code? }`. `allowCode` comes from stored settings, never from the page; `code` is returned only in code mode, on coding pages, at level 3.
+- content → background: `{ type: 'chatRequest', payload: ChatRequest }` (no `allowCode`, no `level`)
+- popup → tab: `{ type: 'openChat' }` opens the chat card (like `askNow`)
+- background → proxy: `POST /chat { contextText, code?, language?, runResult?, problem?, messages, allowCode }` → `{ reply, code? }`. `allowCode` comes from stored settings; `code` is dropped unless it is on. Own rate limit (30 per minute per IP) and a ~1 s client cooldown, both apart from the hint ones.
+- background → proxy: `POST /hint { contextText, code?, language?, runResult?, allowCode, pageType, level, problem?, previous? }` → `{ hint, steps, code? }`. `allowCode` comes from stored settings, never from the page; `code` is returned only in code mode, on coding pages, at level 3.
 
 ## Trust boundaries
 
