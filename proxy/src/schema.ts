@@ -15,6 +15,9 @@ const text = z.string().min(1).max(500);
 export const HintResponseSchema = z.strictObject({
   hint: z.string().min(1).max(600),
   steps: z.array(text).min(2).max(4),
+  /** What to light up on the page: a line of the user's code, and words from the problem. */
+  line: z.number().int().min(1).max(9999).optional(),
+  quote: z.string().min(1).max(200).optional(),
   /** Corrected or complete code. Only returned when the request set allowCode. */
   code: z.string().min(1).max(MAX_RESPONSE_CODE_CHARS).optional(),
 });
@@ -61,5 +64,7 @@ export function withoutDisallowedCode(
   h: HintResponse,
 ): HintResponse {
   if (codeAllowedInReply(r) || h.code === undefined) return h;
-  return { hint: h.hint, steps: h.steps };
+  const { code: _dropped, ...rest } = h;
+  void _dropped;
+  return rest;
 }

@@ -34,6 +34,8 @@ const RESPONSE_SCHEMA = {
   required: ['hint', 'steps'],
   properties: {
     hint: { type: 'STRING' },
+    line: { type: 'INTEGER', nullable: true },
+    quote: { type: 'STRING', nullable: true },
     steps: { type: 'ARRAY', items: { type: 'STRING' } },
   },
 };
@@ -79,6 +81,12 @@ export function normalise(raw: unknown, allowCode = false): HintResponse {
   const parsed = HintResponseSchema.safeParse({
     hint: typeof obj.hint === 'string' ? obj.hint.trim().slice(0, 600) : '',
     steps: clean(obj.steps, 4),
+    ...(Number.isInteger(obj.line) && (obj.line as number) >= 1 && (obj.line as number) <= 9999
+      ? { line: obj.line }
+      : {}),
+    ...(typeof obj.quote === 'string' && obj.quote.trim() && obj.quote.trim().length <= 200
+      ? { quote: obj.quote.trim() }
+      : {}),
     ...(allowCode && cleanCode(obj.code) ? { code: cleanCode(obj.code) } : {}),
   });
   if (!parsed.success) throw new ProviderError('model returned an unusable shape', 502);
@@ -154,10 +162,12 @@ const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 const OPENAI_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['hint', 'steps'],
+  required: ['hint', 'steps', 'line', 'quote'],
   properties: {
     hint: { type: 'string' },
     steps: { type: 'array', items: { type: 'string' } },
+    line: { type: ['integer', 'null'] },
+    quote: { type: ['string', 'null'] },
   },
 };
 
@@ -166,7 +176,7 @@ export function openAISchema(codeMode: boolean) {
   return codeMode
     ? {
         ...OPENAI_SCHEMA,
-        required: ['hint', 'steps', 'code'],
+        required: [...OPENAI_SCHEMA.required, 'code'],
         properties: { ...OPENAI_SCHEMA.properties, code: { type: ['string', 'null'] } },
       }
     : OPENAI_SCHEMA;
@@ -190,7 +200,7 @@ export class OpenAIProvider implements LLMProvider {
           model: this.model,
           messages: buildMessages(req),
           temperature: 0.4,
-          max_tokens: codeAllowedInReply(req) ? 1800 : 500,
+          max_tokens: codeAllowedInReply(req) ? 1800 : 600,
           response_format: {
             type: 'json_schema',
             json_schema: {

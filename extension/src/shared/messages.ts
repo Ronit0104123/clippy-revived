@@ -29,6 +29,9 @@ export const MAX_RESPONSE_CODE_CHARS = 4000;
 export const HintResponseSchema = z.strictObject({
   hint: z.string().min(1).max(600),
   steps: z.array(shortText).min(2).max(4),
+  /** What to light up on the page: a line of the user's code, and words from the problem. */
+  line: z.number().int().min(1).max(9999).optional(),
+  quote: z.string().min(1).max(200).optional(),
   /** Corrected or complete code. Only ever present when the user turned on code mode. */
   code: z.string().min(1).max(MAX_RESPONSE_CODE_CHARS).optional(),
 });
