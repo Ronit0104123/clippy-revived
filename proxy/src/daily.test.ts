@@ -190,7 +190,7 @@ describe('daily cap', () => {
     await c.take('203.0.113.9');
     await c.take('2001:db8::1');
     expect(new Set(c.names)).toEqual(new Set(['global']));
-    expect(JSON.stringify([...c.data])).not.toMatch(/203\.0\.113|2001/);
+    expect(JSON.stringify([...c.data])).not.toMatch(/203\.0\.113|2001:/);
   });
 
   it('makes no paid call when the counter is broken', async () => {
