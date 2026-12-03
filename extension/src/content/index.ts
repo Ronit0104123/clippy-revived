@@ -18,6 +18,7 @@ import { startCollectors, type Collectors } from './collectors';
 import { createHud, HUD_CSS } from './hud';
 import { createProblemTracker, pruneStaleProgress, type ProblemTracker } from './problem';
 import { probeDom } from './probes';
+import { createSpotlight, SPOTLIGHT_CSS } from './spotlight';
 import { createVideoTracker, type VideoTracker } from './video';
 import { createWidget, WIDGET_CSS } from './widget';
 
@@ -93,10 +94,12 @@ async function main() {
   // One closed shadow root holds both the card and the debug overlay.
   const host = el('div', { attrs: { 'data-clippy': '' } });
   const root = host.attachShadow({ mode: 'closed' });
-  adoptCss(root, WIDGET_CSS + HUD_CSS);
+  adoptCss(root, WIDGET_CSS + HUD_CSS + SPOTLIGHT_CSS);
   document.documentElement.append(host);
 
+  const spotlight = createSpotlight(root);
   const widget = createWidget(root, {
+    spot: (s) => spotlight.show(pageType === 'coding' ? s : null),
     onAsk: () => askNow(),
     consent: () => (status?.autoHints ? null : consentInfo()),
     onFeedback: (action) => void send({ type: 'feedback', action, pageType }).then(refreshStatus),
@@ -146,16 +149,26 @@ async function main() {
   });
 
   /**
-   * Stuck: a ready-made tip if the code itself shows the problem (nothing is sent), else a hint
-   * straight away if this site is opted in, else ask once. `code` says whether a tip fits.
+   * The user wants help: a ready-made tip if the code itself shows the problem (nothing is sent),
+   * else a hint if this site is opted in, else the consent card. `code` says whether a tip fits.
    */
   const help = (evidence: string[], asked = false, code = false) => {
     const found = code ? collectors?.codeFinding() : null;
     // Someone who asked while half way through a line wants a real hint, not a typo check.
     const half = asked && found?.finding.issue !== 'gibberish' && (found?.ms ?? 0) < ASKED_TIP_MS;
     if (found && !half) return widget.tip(localTip(found.finding, found.language), evidence);
-    if (status?.autoHints) void widget.deliver(evidence, asked);
+    if (status?.autoHints) void widget.deliver(evidence, true);
     else widget.offer({ evidence, ...consentInfo() });
+  };
+
+  /** Clippy noticed something: ask, and help only after a yes. The consent card is a question too. */
+  const suggest = (evidence: string[], code: boolean) => {
+    const tip = code && collectors?.codeFinding();
+    if (!tip && !status?.autoHints) return widget.offer({ evidence, ...consentInfo() });
+    widget.ask(evidence, () => {
+      widget.close();
+      help(evidence, false, code);
+    });
   };
 
   /**
@@ -179,7 +192,7 @@ async function main() {
   }
 
   const renderHud = createHud(root, {
-    forcePrompt: () => help(detector.evaluate(Date.now()).score.evidence),
+    forcePrompt: () => suggest(detector.evaluate(Date.now()).score.evidence, false),
     reset: () => {
       detector.reset();
       recent.length = 0;
@@ -256,8 +269,10 @@ async function main() {
     if (location.href !== url || (ticks % 5 === 0 && type !== pageType)) {
       const slugChanged = problemSlug(location.href) !== problemSlug(url);
       url = location.href;
+      spotlight.hide();
       if (slugChanged || type !== pageType) {
         busy = true;
+        if (widget.isAsking()) widget.close(); // the question was about the old page
         void setup(type).finally(() => (busy = false));
         return;
       }
@@ -277,11 +292,12 @@ async function main() {
 
     widget.setLauncher(!blocked && (pageType === 'coding' || pageType === 'video'));
     const solved = problem?.get().solved ?? false;
+    if (widget.isAsking() && (blocked || solved)) widget.close();
     if (!blocked && !solved && !widget.isOpen() && detector.shouldPrompt(now)) {
       const ev = detector.evaluate(now);
       detector.markPrompted(now);
       // Only when the code is why we are here: someone failing runs needs a real hint.
-      help(ev.score.evidence, false, ev.offTrack);
+      suggest(ev.score.evidence, ev.offTrack);
       void send({ type: 'struggleDetected', score: ev.score });
     }
 

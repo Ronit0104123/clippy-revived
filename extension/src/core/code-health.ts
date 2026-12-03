@@ -1,7 +1,7 @@
 import type { Parser } from '@lezer/common';
 import { findLanguage, type Language } from './languages';
 import type { CodeIssue, Signal } from './signals';
-import { errorLines, findSyntaxProblem } from './syntax';
+import { errorLines, findSyntaxProblem, type SyntaxClue } from './syntax';
 
 // Is the code in the editor heading somewhere, or clearly off track? Pure and local: it looks
 // at the shape of the code, never at meaning, and nothing it reads leaves the tab.
@@ -131,7 +131,7 @@ function findStrayBracket(code: string[]): Stray | null {
 
 export type CodeFinding =
   | { issue: 'gibberish' | 'nonsense'; line: number }
-  | { issue: 'syntax'; line: number; fix: string }
+  | { issue: 'syntax'; line: number; fix: string; clue: SyntaxClue }
   | { issue: 'broken'; line: number; close: string; open?: string; openLine?: number };
 
 export type InspectOptions = {
@@ -189,7 +189,9 @@ export function inspectCode(
   if (stray) return { issue: 'broken', ...stray, line: at(stray.line) };
   const problem =
     opts.parser && findSyntaxProblem(opts.parser, text, code, lang, opts.ignore ?? new Set());
-  return problem ? { issue: 'syntax', line: at(problem.index), fix: problem.fix } : null;
+  return problem
+    ? { issue: 'syntax', line: at(problem.index), fix: problem.fix, clue: problem.clue }
+    : null;
 }
 
 export const findCodeIssue = (lines: CodeLine[], language: string | null): CodeIssue | null =>

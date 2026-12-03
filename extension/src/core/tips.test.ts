@@ -15,7 +15,7 @@ describe('ready-made tips', () => {
   it('names the line with random typing and gives no approach away', () => {
     const t = localTip(py('xzxazxXXxXcvevvdvvwv'), 'python')!;
     expect(t.hint).toContain('Line 3');
-    expect(t.next).toEqual({ level: 2, label: 'Show the approach' });
+    expect(t.next).toEqual({ level: 1, label: 'Get a hint' });
     expect([t.hint, ...t.steps].join(' ')).not.toMatch(/hash|pointer|loop|sort|map|xzxaz/i);
   });
 
@@ -24,27 +24,29 @@ describe('ready-made tips', () => {
     expect(localTip(lines('please help me'), 'javascript')!.steps.join()).toContain('//');
   });
 
-  it('points at the exact bracket', () => {
-    expect(localTip(py('x = max(nums]'), 'python')!.hint).toBe(
-      'Line 3 has "]", but the last open bracket is "(" on line 3.',
-    );
-    expect(localTip(py('x = max(nums))'), 'python')!.hint).toContain('no matching bracket');
+  it('brackets: the hint gives the line, only the fix names the bracket', () => {
+    const t = localTip(py('x = max(nums]'), 'python')!;
+    expect(t.hint).toContain('line 3');
+    expect([t.hint, ...t.steps].join(' ')).not.toMatch(/["()[\]]/);
+    expect(t.fix).toBe('Line 3 has "]", but the last open bracket is "(" on line 3.');
+    expect(localTip(py('x = max(nums))'), 'python')!.fix).toContain('no matching bracket');
   });
 
   it('every tip is a valid hint', () => {
     for (const body of ['asdfasdf', 'please help me', 'x = (]', 'x = )']) {
-      const { next, ...hint } = localTip(py(body), 'python')!;
-      expect(HintResponseSchema.safeParse(hint).success).toBe(true);
-      expect([1, 2]).toContain(next.level);
+      const t = localTip(py(body), 'python')!;
+      expect(HintResponseSchema.safeParse({ hint: t.hint, steps: t.steps }).success).toBe(true);
+      expect(t.next.level).toBe(1);
     }
   });
 
-  it('passes on the syntax fix with its line', () => {
-    const t = tipFor(
-      { issue: 'syntax', line: 4, fix: 'This line needs a ":" at the end.' },
-      'python',
-    );
-    expect(t.hint).toBe('Line 4: This line needs a ":" at the end.');
-    expect(t.next.level).toBe(1);
+  it('syntax: the hint gives the line and a clue, never the fix', () => {
+    const fix = 'This line needs a ":" at the end.';
+    for (const clue of ['end', 'bracket', 'indent', 'word', 'unknown'] as const) {
+      const t = tipFor({ issue: 'syntax', line: 4, fix, clue }, 'python');
+      expect(t.hint).toContain('Line 4');
+      expect([t.hint, ...t.steps].join(' ')).not.toMatch(/[":;()]/);
+      expect(t.fix).toBe(clue === 'unknown' ? undefined : `Line 4: ${fix}`);
+    }
   });
 });

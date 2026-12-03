@@ -558,7 +558,9 @@ describe('syntax problems', () => {
         line,
         fix: expect.stringMatching(fix),
       });
-      expect(localTip(found, lang).hint).toContain(`Line ${line}`);
+      const tip = localTip(found, lang);
+      expect(tip.hint).toContain(`Line ${line}`);
+      expect([tip.hint, ...tip.steps].join(' ')).not.toContain(found.fix);
     }
   });
 

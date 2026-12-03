@@ -4,7 +4,9 @@ import type { Language } from './languages';
 // Real syntax errors, from a grammar, with a plain-words fix. The grammar decides IF something
 // is wrong; the patterns below only explain it. Runs on the device and sends nothing.
 
-export type SyntaxProblem = { index: number; fix: string };
+/** What kind of thing to look for. Shown before the fix. */
+export type SyntaxClue = 'end' | 'bracket' | 'indent' | 'word' | 'unknown';
+export type SyntaxProblem = { index: number; fix: string; clue: SyntaxClue };
 
 /** Lezer's Java grammar misreads the ">>" that closes nested generics, so split it. */
 function prepare(text: string, lang: Language): string {
@@ -41,7 +43,7 @@ function unclosedBefore(code: string[], to: number): { index: number; ch: string
   return stack.find((s) => s.index <= to) ?? null;
 }
 
-type Rule = [RegExp, string];
+type Rule = [RegExp, string, SyntaxClue?];
 const PYTHON: Rule[] = [
   [/^\s*else\s+if\b/, 'Python writes "else if" as "elif".'],
   [/(\+\+|--)\s*$|(\+\+|--)\s*[;)]/, 'Python has no ++ or --. Use += 1 or -= 1.'],
@@ -56,6 +58,7 @@ const PYTHON: Rule[] = [
   [
     /^\s*(if|elif|else|for|while|def|class|try|except|finally|with|match|case)\b.*[^:\s]\s*$|^\s*(else|try|finally)\s*$/,
     'This line needs a ":" at the end.',
+    'end',
   ],
 ];
 const C_LIKE: Rule[] = [
@@ -109,29 +112,44 @@ export function findSyntaxProblem(
         PYTHON.some(([re]) => i >= 0 && re.test((code[i] ?? '').trimEnd())),
       );
       const open = unclosedBefore(code, at);
-      if (open) return { index: open.index, fix: `The "${open.ch}" on this line is never closed.` };
+      if (open)
+        return {
+          index: open.index,
+          fix: `The "${open.ch}" on this line is never closed.`,
+          clue: 'bracket',
+        };
       if (/:\s*$/.test(prev) && line.trim() && indentOf(line) <= indentOf(prev))
         return {
           index: at,
           fix: 'Indent this line: it belongs to the line above that ends in ":".',
+          clue: 'indent',
         };
-      const fix =
-        rule === undefined
-          ? undefined
-          : PYTHON.find(([re]) => re.test((code[rule] ?? '').trimEnd()))?.[1];
-      if (rule !== undefined && fix) return { index: rule, fix };
-      return { index: at, fix: "Python can't read this line. Check for a missing or extra part." };
+      const hit = PYTHON.find(
+        ([re]) => rule !== undefined && re.test((code[rule] ?? '').trimEnd()),
+      );
+      if (rule !== undefined && hit) return { index: rule, fix: hit[1], clue: hit[2] ?? 'word' };
+      return {
+        index: at,
+        fix: "Python can't read this line. Check for a missing or extra part.",
+        clue: 'unknown',
+      };
     }
 
     const rule = (RULES[lang.id] ?? []).find(([re]) => re.test(line));
-    if (rule) return { index: at, fix: rule[1] };
+    if (rule) return { index: at, fix: rule[1], clue: rule[2] ?? 'word' };
     const open = unclosedBefore(code, at);
-    if (open) return { index: open.index, fix: `The "${open.ch}" on this line is never closed.` };
+    if (open)
+      return {
+        index: open.index,
+        fix: `The "${open.ch}" on this line is never closed.`,
+        clue: 'bracket',
+      };
     if (lang.semicolons && prev.trim() && !/[;{}(,:[&|+\-*/=<>?]\s*$/.test(prev))
-      return { index: before, fix: 'This line is probably missing a ";" at the end.' };
+      return { index: before, fix: 'This line is probably missing a ";" at the end.', clue: 'end' };
     return {
       index: at,
       fix: `${lang.name} can't read this line. Check for a missing or extra part.`,
+      clue: 'unknown',
     };
   }
   return null;
