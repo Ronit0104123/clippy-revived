@@ -78,6 +78,7 @@ export const HintErrorSchema = z.enum([
   'network',
   'timeout',
   'rate_limited',
+  'daily_limit',
   'cooldown',
   'bad_response',
 ]);

@@ -26,6 +26,7 @@ const deps = (over: Partial<Deps> = {}): Deps => ({
   now: () => 0,
   limiter: () => true,
   allowedExtensionIds: [],
+  local: true,
   requestId: () => 'req-1',
   ...over,
 });

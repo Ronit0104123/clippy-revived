@@ -18,6 +18,8 @@ describe('sendToProxy', () => {
 
   it.each([
     [429, { error: 'rate_limited' }, 'rate_limited'],
+    [429, { error: 'daily_limit' }, 'daily_limit'],
+    [429, 'not json', 'rate_limited'],
     [503, { error: 'not_configured' }, 'not_configured'],
     [403, { error: 'forbidden' }, 'not_configured'],
     [502, { error: 'timeout' }, 'timeout'],

@@ -64,6 +64,8 @@ function world(opts: { prefs?: Partial<Prefs>; llm?: LLMProvider['hint']; limit?
     now: () => box.now,
     limiter: () => opts.limit !== false,
     allowedExtensionIds: ['abcdefghijklmnop'],
+    daily: () => true,
+    local: false,
     requestId: () => 'test',
   });
 

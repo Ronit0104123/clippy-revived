@@ -6,13 +6,28 @@ compatibility_date = "2025-09-01"
 #   local:  proxy/.dev.vars  -> GEMINI_API_KEY=..., optional GEMINI_MODEL=...
 #   deploy: npx wrangler secret put GEMINI_API_KEY ; npx wrangler secret put GEMINI_MODEL (optional)
 #   fallback (only when GEMINI_API_KEY is empty): OPENAI_API_KEY, optional OPENAI_MODEL
-#   allowlist: npx wrangler secret put ALLOWED_EXTENSION_IDS   (your Chrome Web Store ID)
+#   required:  npx wrangler secret put ALLOWED_EXTENSION_IDS   (comma-separated extension IDs;
+#              the deployed proxy refuses every hint until this is set)
+
+# Hard caps on paid AI calls per UTC day: all callers together, and one network.
+[vars]
+DAILY_LIMIT = "1000"
+DAILY_LIMIT_PER_IP = "200"
 
 # Shared per-IP limit across isolates: 10 hint requests per minute.
 [[ratelimits]]
 name = "RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 10, period = 60 }
+
+# Counts calls for the daily caps. One instance for the whole service.
+[[durable_objects.bindings]]
+name = "DAILY_COUNTER"
+class_name = "DailyCounter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DailyCounter"]
 
 [observability]
 enabled = true
