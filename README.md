@@ -32,11 +32,26 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
    _Approach_ names it. _Walkthrough_ outlines the algorithm, but never the final code
    unless you turn on code mode (see below).
    **Too early**, **Not helpful** and **Snooze** tune how often it steps in.
-5. **Code mode (off by default).** If you'd rather be given the answer, turn on
+5. **Ready-made tips.** Random typing, wrong brackets and syntax errors get an instant tip that
+   names the line. These are made on your device: no AI call, nothing sent.
+6. **Code mode (off by default).** If you'd rather be given the answer, turn on
    _Settings → Code mode → Let Clippy write the solution_ in the popup. Nudge and Approach stay
    hints. The Walkthrough (level 3) then also includes the corrected code (or a complete
    solution if you have none) in a code block with a **Copy** button. It skips the learning
    step, so it is your call. Only the popup can change it; a page can't.
+
+## Languages
+
+Clippy knows every language LeetCode offers. Hints work in all of them.
+
+| What is checked on your device     | Languages                                                                     |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| Syntax, brackets and random typing | Python, JavaScript, TypeScript, Java, C, C++, PHP, Rust, Go                   |
+| Syntax and random typing           | Elixir                                                                        |
+| Brackets and random typing         | C#, Kotlin, Swift, Dart, Scala, Racket, MySQL, SQL Server, Oracle, PostgreSQL |
+| Random typing only                 | Ruby, Erlang, Bash                                                            |
+
+Syntax checks need a reliable grammar, so the other languages don't have them yet.
 
 ## Kiro features used
 
@@ -78,7 +93,7 @@ npm run pages -w @clippy/extension          # mock pages on http://localhost:518
 ```
 
 Open `http://localhost:5180/coding.html`, press **Run** a few times (it fails on purpose)
-and undo in the editor. Turn on _Settings → Show the detection overlay_ to watch the
+and undo in the editor. Turn on _Settings → Advanced → Detection overlay_ to watch the
 score. `npm run replay -w @clippy/extension` replays a recorded session in the terminal.
 
 To point the extension at a deployed proxy, set `PROXY_URL` in a repo-root `.env`
@@ -93,8 +108,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and 
 | `extension/src/core`       | Pure logic: detector, classifier, context extraction, redaction, prefs |
 | `extension/src/content`    | Signal collectors, on-page helper card, debug overlay                  |
 | `extension/src/background` | Validated message router, proxy client, per-site opt-in                |
-| `extension/src/popup`      | Popup UI (Home, What was sent, Settings)                               |
-| `proxy/`                   | Cloudflare Worker: validation, rate limit, prompt, Gemini adapter      |
+| `extension/src/popup`      | Popup UI (Home, Sent, Settings)                                        |
+| `proxy/`                   | Cloudflare Worker: validation, limits, prompt, Gemini adapter          |
 
 ## Permissions justification
 
@@ -112,16 +127,18 @@ is disabled in the manifest.
 ## Data policy
 
 - **Until you turn hints on for a site:** no network requests from that site. Detection is
-  entirely local. You can turn a site off at any time in the popup.
+  entirely local, including a check of the code in the editor. You can turn a site off at any time in the popup.
 - **After that, when you're stuck:** the visible problem text (redacted, capped at 4,000
-  characters) is sent to the rate-limited proxy, which forwards it to Gemini (or to OpenAI
+  characters) is sent to the proxy, which forwards it to Gemini (or to OpenAI
   when no Gemini key is set). On coding pages two more pieces go with it, each in its own
   field: the code in your editor, redacted, with line numbers and the editor's language
   (capped at 6,000 characters), and your latest failing test result: input, output,
   expected and error (capped at 1,500 characters). The request also says whether code
   mode is on. The proxy logs no content.
+  To enforce its daily limit it keeps a count per network under a scrambled (salted hash) form of
+  your IP address, wiped each day.
 - **You can audit it:** the opt-in card shows the exact text, and the popup's
-  _What was sent_ tab keeps the last request until the browser closes.
+  _Sent_ tab keeps the last request until the browser closes.
 - **On YouTube** only the video title, channel, the time range you keep re-watching,
   captions from that part (if CC is on) and a short piece of the description are sent —
   never comments or recommendations. Captions are kept in memory only.
@@ -140,6 +157,8 @@ is disabled in the manifest.
 | Vite                          | MIT                              | Build tool                          |
 | @crxjs/vite-plugin            | MIT                              | Chrome extension bundling           |
 | Vitest                        | MIT                              | Unit tests                          |
+| Lezer parsers (@lezer/\*)     | MIT                              | Syntax checks on the device         |
+| lezer-elixir                  | Apache-2.0                       | Elixir grammar                      |
 | zod                           | MIT                              | Message and LLM-response validation |
 | ESLint / typescript-eslint    | MIT / BSD-2-Clause               | Linting                             |
 | Prettier                      | MIT                              | Formatting                          |

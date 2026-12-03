@@ -22,12 +22,22 @@
    npx wrangler secret put ALLOWED_EXTENSION_IDS   # the extension's ID
    ```
 
-   Until `ALLOWED_EXTENSION_IDS` is set, the proxy does not check who is calling it.
+   Until `ALLOWED_EXTENSION_IDS` is set, the deployed proxy refuses every hint. Put your
+   extension's ID there (from `chrome://extensions`); separate several IDs with commas.
+   The Chrome Web Store gives the extension a different ID, so add that one after you upload it.
 
 5. Add the repository variable `PROXY_URL`: the worker's `https://…workers.dev` address,
    with no slash at the end. Later deploys then check that the live proxy works.
 
 Recommended: protect `main` so the CI check must pass before a merge.
+
+## Spending limits
+
+A script can copy the extension's ID, so the ID list alone can't protect the AI bill. The proxy
+also stops making paid calls after a set number per UTC day: 1000 in total and 200 from one
+network. Change `DAILY_LIMIT` and `DAILY_LIMIT_PER_IP` in `proxy/wrangler.toml`, then deploy.
+`DAILY_LIMIT = "0"` turns hints off. Someone who fakes the ID could still use up that day's
+hints, but can't raise the bill past the limit. Set a spending limit in your AI account as well.
 
 ## Release the extension
 

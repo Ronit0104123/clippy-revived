@@ -12,12 +12,16 @@ a live interview (Interview).
 
 How Clippy uses them (`extension/src/core/detector.ts`, `CONFIGS.coding.time`):
 
-- **Before 35% of the budget**: stays quiet unless 3+ runs have already failed. Early
-  struggle is part of learning.
+- **Before 35% of the budget**: stays quiet while you are getting somewhere. It speaks up
+  early only when you look off track: 3+ failed runs, 2+ full rewrites, or code that is
+  clearly wrong (`core/code-health.ts`): mashed keys for about 8 s, a syntax error for about
+  30 s, or a line that does nothing or brackets that can't match for about 45 s. The clock
+  waits while you are still typing on that line.
 - **Past 50%**: time starts adding to the struggle score (2 points at 100%, capped at 4).
 - **Past 150%**: asks even without other evidence.
 - Only _active_ time counts: the tab is visible and you did something in the last two
-  minutes. A passing run (`Accepted`) stops the clock and the prompts for that problem.
+  minutes. An accepted **Submit** stops the clock and the prompts for that problem.
+  Passing the samples with **Run** only clears the struggle score.
 
 ## Sources
 
