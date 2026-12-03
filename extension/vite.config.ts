@@ -21,7 +21,8 @@ export default defineConfig(({ mode }) => {
       __DEV_SITES__: JSON.stringify(mode !== 'production'),
     },
     plugins: [crx({ manifest })],
-    build: { sourcemap: false },
+    // Preloading would add <link> tags to the page Clippy runs on.
+    build: { sourcemap: false, modulePreload: false },
     test: { environment: 'node', include: ['src/**/*.test.ts', 'tests/**/*.test.ts'] },
   };
 });

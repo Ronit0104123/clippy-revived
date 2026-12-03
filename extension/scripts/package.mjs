@@ -29,7 +29,9 @@ const walk = (d) =>
 walk(dist);
 if (files.some((f) => f.endsWith('.map'))) fail('source maps in dist');
 for (const f of files.filter((f) => f.endsWith('.js'))) {
-  if (readFileSync(f, 'utf8').includes('localhost:8787')) fail(`dev proxy URL in ${f}`);
+  const js = readFileSync(f, 'utf8');
+  if (js.includes('localhost:8787')) fail(`dev proxy URL in ${f}`);
+  if (js.includes('__vite__mapDeps')) fail(`page preload code in ${f}`);
 }
 
 const out = `clippy-revived-${manifest.version}.zip`;

@@ -4,6 +4,7 @@ import {
   MAX_RUN_RESULT_CHARS,
   type PageType,
 } from '../shared/messages';
+import type { CodeLine } from './code-health';
 import { redact } from './redact';
 
 // Builds the exact text that would be sent, after the user says yes.
@@ -74,7 +75,6 @@ export function defaultIsVisible(el: Element): boolean {
 
 // ---- the code editor ----
 
-type CodeLine = { n: number; text: string };
 type EditorRead = { lines: CodeLine[]; language: string | null };
 
 /** Language id the editor advertises (Monaco sets data-mode-id). Never guessed from the code. */
@@ -108,7 +108,7 @@ function monacoLines(editor: Element, viewLines: HTMLElement[]): CodeLine[] {
   return sorted.map((l, i) => ({ n: labelled ? (numbers[i] as number) : i + 1, text: text(l) }));
 }
 
-function readEditor(doc: Document): EditorRead | null {
+export function readEditor(doc: Document): EditorRead | null {
   const editor = doc.querySelector(EDITOR_SELECTOR);
   if (!editor) return null;
   const language = readLanguage(editor);

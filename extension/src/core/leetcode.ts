@@ -59,6 +59,12 @@ export const newProgress = (slug: string, now: number): Progress => ({
   updatedAt: now,
 });
 
+/** A run or submission finished. Passing the sample cases (Run) is not solving the problem. */
+export function applyResult(p: Progress, r: { passed: boolean; submitted: boolean }): Progress {
+  if (!r.passed) return { ...p, failedRuns: p.failedRuns + 1, solved: false };
+  return r.submitted ? { ...p, solved: true } : p;
+}
+
 /** Time only counts while the tab is visible and the user did something recently. */
 export const ACTIVE_WINDOW_MS = 2 * 60_000;
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACTIVE_WINDOW_MS,
+  applyResult,
   budgetMs,
   isStale,
   newProgress,
@@ -82,5 +83,17 @@ describe('progress', () => {
 
   it('expires after a few days', () => {
     expect(isStale({ ...newProgress('a', 0), updatedAt: 0 }, 4 * 24 * 60 * MIN)).toBe(true);
+  });
+});
+
+describe('run results', () => {
+  const p = newProgress('a', 0);
+  it('only an accepted submission solves the problem', () => {
+    expect(applyResult(p, { passed: true, submitted: false }).solved).toBe(false);
+    expect(applyResult(p, { passed: true, submitted: true }).solved).toBe(true);
+  });
+  it('a failure counts and reopens a solved problem', () => {
+    const after = applyResult({ ...p, solved: true }, { passed: false, submitted: false });
+    expect(after).toMatchObject({ solved: false, failedRuns: 1 });
   });
 });
