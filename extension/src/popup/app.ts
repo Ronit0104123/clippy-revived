@@ -391,72 +391,80 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       tab?.video ? videoCard(tab.video) : null,
       tab && !reason && !tab.problem?.solved ? meterCard(tab) : null,
       tab && !reason ? askCard() : null,
-      el('div', { class: 'group' }, [
-        el('div', { class: 'item' }, [
-          el('span', { class: 'avatar', text: initial(host) }),
-          el('div', { class: 'item-text' }, [
-            el('p', { class: 'title', text: 'Help on this site' }),
-            el('p', { class: 'host', text: host ?? 'No site' }),
-          ]),
-          toggle({
-            id: 'site-toggle',
-            label: `Help on ${host ?? 'this site'}`,
-            checked: siteOn,
-            disabled: kind !== 'builtin' || !s.enabled,
-            small: true,
-            onChange: (v) => void setSite(v),
-          }),
-        ]),
-        kind === 'builtin' && host
-          ? el('div', { class: 'item' }, [
-              el('span', { class: 'item-icon' }, [icon('bulb', 16)]),
-              el('div', { class: 'item-text' }, [
-                el('p', { class: 'title', text: 'Auto hints' }),
-                el('p', {
-                  class: 'host',
-                  text: s.autoHints
-                    ? 'Hints appear on their own when you are stuck'
-                    : 'Off: Clippy asks before sending anything',
-                }),
-              ]),
-              toggle({
-                id: 'auto-toggle',
-                label: `Auto hints on ${host}`,
-                checked: s.autoHints,
-                disabled: !siteOn,
-                small: true,
-                onChange: (v) => void (host && setAuto(host, v)),
-              }),
-            ])
-          : null,
-        s.enabled
-          ? el('div', { class: 'item' }, [
-              el('span', { class: 'item-icon' }, [icon(s.snoozedUntil ? 'moon' : 'clock', 16)]),
-              el('div', { class: 'item-text' }, [
-                el('p', { class: 'title', text: s.snoozedUntil ? 'Snoozed' : 'Need focus time?' }),
-                el('p', {
-                  class: 'host',
-                  text: s.snoozedUntil
-                    ? `Until ${time(s.snoozedUntil)} on all sites`
-                    : 'Pause prompts for 30 minutes',
-                }),
-              ]),
-              s.snoozedUntil
-                ? btn(
-                    'Resume',
-                    () => void act({ type: 'setSnooze', on: false }),
-                    'btn small',
-                    'snooze',
-                  )
-                : btn(
-                    'Snooze',
-                    () => void act({ type: 'setSnooze', on: true }),
-                    'btn small',
-                    'snooze',
-                  ),
-            ])
-          : null,
-      ]),
+      // Nothing to switch on sites Clippy never runs on, so no dead toggle there.
+      kind === 'builtin' || s.enabled
+        ? el('div', { class: 'group' }, [
+            kind === 'builtin'
+              ? el('div', { class: 'item' }, [
+                  el('span', { class: 'avatar', text: initial(host) }),
+                  el('div', { class: 'item-text' }, [
+                    el('p', { class: 'title', text: 'Help on this site' }),
+                    el('p', { class: 'host', text: host ?? 'No site' }),
+                  ]),
+                  toggle({
+                    id: 'site-toggle',
+                    label: `Help on ${host ?? 'this site'}`,
+                    checked: siteOn,
+                    disabled: !s.enabled,
+                    small: true,
+                    onChange: (v) => void setSite(v),
+                  }),
+                ])
+              : null,
+            kind === 'builtin' && host
+              ? el('div', { class: 'item' }, [
+                  el('span', { class: 'item-icon' }, [icon('bulb', 16)]),
+                  el('div', { class: 'item-text' }, [
+                    el('p', { class: 'title', text: 'Auto hints' }),
+                    el('p', {
+                      class: 'host',
+                      text: s.autoHints
+                        ? 'Hints appear on their own when you are stuck'
+                        : 'Off: Clippy asks before sending anything',
+                    }),
+                  ]),
+                  toggle({
+                    id: 'auto-toggle',
+                    label: `Auto hints on ${host}`,
+                    checked: s.autoHints,
+                    disabled: !siteOn,
+                    small: true,
+                    onChange: (v) => void (host && setAuto(host, v)),
+                  }),
+                ])
+              : null,
+            s.enabled
+              ? el('div', { class: 'item' }, [
+                  el('span', { class: 'item-icon' }, [icon(s.snoozedUntil ? 'moon' : 'clock', 16)]),
+                  el('div', { class: 'item-text' }, [
+                    el('p', {
+                      class: 'title',
+                      text: s.snoozedUntil ? 'Snoozed' : 'Need focus time?',
+                    }),
+                    el('p', {
+                      class: 'host',
+                      text: s.snoozedUntil
+                        ? `Until ${time(s.snoozedUntil)} on all sites`
+                        : 'Pause prompts for 30 minutes',
+                    }),
+                  ]),
+                  s.snoozedUntil
+                    ? btn(
+                        'Resume',
+                        () => void act({ type: 'setSnooze', on: false }),
+                        'btn small',
+                        'snooze',
+                      )
+                    : btn(
+                        'Snooze',
+                        () => void act({ type: 'setSnooze', on: true }),
+                        'btn small',
+                        'snooze',
+                      ),
+                ])
+              : null,
+          ])
+        : null,
     ]);
   }
 

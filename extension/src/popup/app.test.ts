@@ -293,3 +293,26 @@ describe('popup: YouTube', () => {
     expect(card.textContent).toContain('Rewound to 2:05–2:30 3×');
   });
 });
+
+describe('popup: site switch', () => {
+  it('is shown and works on a supported site', async () => {
+    const { api, calls } = fake();
+    await mountPopup(root, api).init();
+    const sw = q<HTMLInputElement>('#site-toggle')!;
+    expect(sw.disabled).toBe(false);
+    sw.click();
+    await flush();
+    expect(calls).toContainEqual({ type: 'setSuppressed', host: 'leetcode.com', suppressed: true });
+  });
+
+  it('is hidden on a site Clippy does not run on, while snooze stays', async () => {
+    const { api } = fake({
+      activeTab: async () => ({ id: 1, url: 'https://github.com/' }),
+      tabState: async () => null,
+    });
+    await mountPopup(root, api).init();
+    expect(q('#site-toggle')).toBeNull();
+    expect(q('[data-testid="tab-status"]')?.textContent).toContain('LeetCode and YouTube');
+    expect(q('[data-focus="snooze"]')).not.toBeNull();
+  });
+});
