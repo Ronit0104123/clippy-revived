@@ -55,6 +55,8 @@ const CODING_GUIDE = `This is a LeetCode-style coding problem. Review the code t
    try (empty or single-element input, duplicates, negatives, overflow, the largest allowed
    input). Do NOT invent a bug.
 6. If there is no code, or only the starter template, say that and give the first step.
+   If it is random characters or words rather than code, say so kindly in a few words and give
+   the first real step for this problem. Do not analyse the random text.
 If they are on the wrong approach altogether, say so and say why.`;
 
 const PAGE_GUIDE: Partial<Record<ProxyRequest['pageType'], string>> = {
