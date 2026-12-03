@@ -40,7 +40,7 @@ extension/src/
   popup/       Toolbar popup UI.
   shared/      Things two or more pieces need: message schemas, send(), site list.
   ui/          Shared look: design tokens, icons, mascot, DOM helper, "what is sent" view.
-proxy/src/     The Worker: request validation, rate limit, prompt, router, Gemini and OpenAI adapters.
+proxy/src/     The Worker: request validation, caller check, limits, prompt, router, Gemini and OpenAI adapters.
 ```
 
 ## Three flows to know
@@ -50,17 +50,29 @@ proxy/src/     The Worker: request validation, rate limit, prompt, router, Gemin
 1. `content/index.ts` starts when Chrome loads a matching page (`manifest.config.ts`
    → `content_scripts`).
 2. `content/collectors.ts` turns raw browser events into `Signal`s: keystrokes in the
-   editor, Ctrl/Cmd+Z, "Wrong Answer" / "Accepted" appearing, idle time.
+   editor, Ctrl/Cmd+Z, "Wrong Answer" / "Accepted" appearing, idle time. Every 2 s it also passes the editor's code to `core/code-health.ts`,
+   which checks on the device whether it is clearly off track. `core/languages.ts` lists every
+   LeetCode language; those with a grammar load it through `content/parsers.ts` and are checked
+   for syntax in `core/syntax.ts`.
 3. `content/problem.ts` tracks the current LeetCode problem: difficulty badge, **active**
    time, failed runs, solved. Saved in `chrome.storage.local` so a reload keeps the clock.
    On YouTube, `content/video.ts` instead remembers which part you keep rewinding and
    buffers on-screen captions in memory.
 4. Every second, signals go into `core/detector.ts`, which scores them against the
    time budget for that difficulty (`core/leetcode.ts`).
-5. When `detector.shouldPrompt()` is true, `content/index.ts` calls `help()`:
-   - site not opted in → `widget.offer()` shows the one-time card (what gets sent + exact
-     text). **Turn on** sends `setAutoHints`; nothing else has left the browser.
-   - site opted in → `widget.deliver()` fetches the hint first, then shows it.
+5. When `detector.shouldPrompt()` is true, `content/index.ts` calls `suggest()`, which only asks:
+   - site opted in, or the code itself shows the problem → `widget.ask()`: "Stuck? Want a hint?"
+     It takes no focus, so typing can't answer it.
+   - otherwise → `widget.offer()`, the one-time card (what gets sent + exact text). It is the
+     question too. **Turn on** sends `setAutoHints`; nothing else has left the browser.
+6. After a yes, `help()` picks the help. The side button skips the question and starts here:
+   - the code itself shows the problem (random typing, a line that does nothing, brackets that
+     can't match, a syntax error) → `widget.tip()` shows a ready-made tip from `core/tips.ts`:
+     where to look first, and the fix only after **Show the fix**. No request.
+   - otherwise → `widget.deliver()` fetches the first (gentlest) hint and shows it.
+
+`content/spotlight.ts` lights up the line and the sentence a hint is about (`line` and `quote` in the
+reply), in Clippy's own layer. The quote must be found word for word on the page, or nothing is drawn.
 
 ### 2. Getting a hint
 
@@ -75,7 +87,7 @@ proxy/src/     The Worker: request validation, rate limit, prompt, router, Gemin
 2. The content script sends a `hintRequest` with a `level` (1 nudge, 2 approach,
    3 walkthrough) and the earlier hints, so the next level doesn't repeat them.
 3. `background/router.ts` checks it (right sender, right host, not paused, **site in the
-   stored `autoHosts` list**, cooldown), stores a copy for the popup's _What was sent_ tab,
+   stored `autoHosts` list**, cooldown), stores a copy for the popup's _Sent_ tab,
    and calls `background/proxy.ts`.
 4. The Worker (`proxy/src/handler.ts`) validates, rate-limits, builds the prompt
    (`prompt.ts`; page text, code, run result and earlier hints each sit in their own fenced

@@ -11,13 +11,12 @@ describe('detector: coding', () => {
     expect(d.isStruggling(0)).toBe(false);
   });
 
-  it('3 failed runs + a revert triggers (two kinds of evidence)', () => {
+  it('2 failed runs are not enough; a third means the wrong direction', () => {
     const d = createDetector('coding');
     d.push({ kind: 'failedRun' }, 0);
     d.push({ kind: 'failedRun' }, 1 * MIN);
+    expect(d.isStruggling(1 * MIN)).toBe(false);
     d.push({ kind: 'failedRun' }, 2 * MIN);
-    expect(d.isStruggling(2 * MIN)).toBe(false); // one kind only, not strong enough
-    d.push({ kind: 'revert' }, 2 * MIN);
     expect(d.isStruggling(2 * MIN)).toBe(true);
     expect(d.score(2 * MIN).evidence).toContain('3 failed runs in the last 15 min');
   });
@@ -281,5 +280,90 @@ describe('detector: LeetCode time budget', () => {
     d.push({ kind: 'failedRun', error: 'Time Limit Exceeded' }, 20 * MIN);
     d.push({ kind: 'failedRun', error: 'Time Limit Exceeded' }, 20 * MIN);
     expect(d.score(20 * MIN).evidence).toContain('same error twice in a row: Time Limit Exceeded');
+  });
+});
+
+describe('a signal stamped just after the tick started', () => {
+  it('still counts, so being far past the budget leads to a prompt', () => {
+    const d = createDetector('coding');
+    let at: number | null = null;
+    for (let s = 1790; s <= 1830 && at === null; s++) {
+      const now = 1_000_000 + s * 1000;
+      const late = s % 3; // 0, 1 or 2 ms, as in a real browser
+      d.push({ kind: 'idle', ms: 3000 }, now + late);
+      d.push({ kind: 'timeOnTask', ms: s * 1000, budgetMs: 20 * 60_000 }, now + late);
+      if (d.shouldPrompt(now)) at = s;
+    }
+    expect(at).toBeGreaterThanOrEqual(1800);
+    expect(at).toBeLessThanOrEqual(1812);
+  });
+
+  it('ignores signals from a clock that is really ahead', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'timeOnTask', ms: 1_900_000, budgetMs: 1_200_000 }, 1_060_000);
+    expect(d.evaluate(1_000_000).struggling).toBe(false);
+  });
+});
+
+describe('detector: wrong direction', () => {
+  const time = (ms: number) => ({ kind: 'timeOnTask' as const, ms, budgetMs: 35 * MIN });
+
+  it('three different errors early on are enough', () => {
+    const d = createDetector('coding');
+    d.push(time(3 * MIN), 3 * MIN);
+    for (const error of ['Wrong Answer', 'Runtime Error', 'Time Limit Exceeded'])
+      d.push({ kind: 'failedRun', error }, 3 * MIN);
+    expect(d.isStruggling(3 * MIN)).toBe(true);
+  });
+
+  it('starting over twice is enough, once is not', () => {
+    const d = createDetector('coding');
+    d.push(time(3 * MIN), 3 * MIN);
+    d.push({ kind: 'rewrite' }, 3 * MIN);
+    expect(d.isStruggling(3 * MIN)).toBe(false);
+    d.push({ kind: 'rewrite' }, 4 * MIN);
+    expect(d.isStruggling(4 * MIN)).toBe(true);
+  });
+
+  it('gibberish prompts after 8 s, in the first minute, without the extra hold', () => {
+    const d = createDetector('coding');
+    d.push(time(20 * S), 20 * S);
+    d.push({ kind: 'offTrack', issue: 'gibberish', ms: 6 * S }, 20 * S);
+    expect(d.shouldPrompt(20 * S)).toBe(false);
+    d.push({ kind: 'offTrack', issue: 'gibberish', ms: 8 * S }, 22 * S);
+    expect(d.shouldPrompt(22 * S)).toBe(true);
+    expect(d.score(22 * S).evidence).toContain("the code doesn't look like a solution yet");
+  });
+
+  it('weaker issues wait 45 s, and fixing the code clears them', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'offTrack', issue: 'broken', ms: 44 * S }, 60 * S);
+    expect(d.isStruggling(60 * S)).toBe(false);
+    d.push({ kind: 'offTrack', issue: 'broken', ms: 46 * S }, 62 * S);
+    expect(d.isStruggling(62 * S)).toBe(true);
+    d.push({ kind: 'offTrack', issue: null, ms: 0 }, 64 * S);
+    expect(d.isStruggling(64 * S)).toBe(false);
+  });
+
+  it('"too early" answers make it wait longer, and the cooldown still applies', () => {
+    const d = createDetector('coding');
+    d.setScale(1.5);
+    d.push({ kind: 'offTrack', issue: 'gibberish', ms: 10 * S }, 20 * S);
+    expect(d.shouldPrompt(20 * S)).toBe(false);
+    d.push({ kind: 'offTrack', issue: 'gibberish', ms: 12 * S }, 22 * S);
+    expect(d.shouldPrompt(22 * S)).toBe(true);
+    d.markPrompted(22 * S);
+    d.push({ kind: 'offTrack', issue: 'gibberish', ms: 60 * S }, 70 * S);
+    expect(d.shouldPrompt(70 * S)).toBe(false);
+  });
+
+  it('steady work in the right direction is left alone until the timer', () => {
+    const d = createDetector('coding');
+    for (let t = 0; t <= 20 * MIN; t += 2 * S) {
+      d.push(time(t), t);
+      d.push({ kind: 'edit', count: 5 }, t);
+      d.push({ kind: 'offTrack', issue: null, ms: 0 }, t);
+      expect(d.shouldPrompt(t)).toBe(false);
+    }
   });
 });

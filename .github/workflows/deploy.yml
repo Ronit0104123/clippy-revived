@@ -1,0 +1,46 @@
+name: Deploy proxy
+
+# Pushes to main only run the checks. Deploying is a manual button:
+# Actions -> Deploy proxy -> Run workflow.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: deploy-proxy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Deploy
+        run: npx wrangler deploy
+        working-directory: proxy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Check the live proxy
+        if: vars.PROXY_URL != ''
+        env:
+          PROXY_URL: ${{ vars.PROXY_URL }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "$PROXY_URL/health" | tee health.json
+          jq -e '.ok and .configured' health.json

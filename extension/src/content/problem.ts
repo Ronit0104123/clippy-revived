@@ -1,4 +1,5 @@
 import {
+  applyResult,
   budgetMs,
   type Difficulty,
   isStale,
@@ -53,8 +54,9 @@ export async function createProblemTracker(slug: string) {
     get: () => p,
     budget: (mode: PracticeMode) => budgetMs(mode, p.difficulty),
     onSignal(s: Signal) {
-      if (s.kind === 'failedRun') p = { ...p, failedRuns: p.failedRuns + 1 };
-      else if (s.kind === 'progress') p = { ...p, solved: true };
+      if (s.kind === 'failedRun') p = applyResult(p, { passed: false, submitted: false });
+      else if (s.kind === 'progress')
+        p = applyResult(p, { passed: true, submitted: !!s.submitted });
       else return;
       save();
     },

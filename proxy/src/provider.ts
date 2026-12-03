@@ -40,6 +40,8 @@ const RESPONSE_SCHEMA = {
   required: ['hint', 'steps'],
   properties: {
     hint: { type: 'STRING' },
+    line: { type: 'INTEGER', nullable: true },
+    quote: { type: 'STRING', nullable: true },
     steps: { type: 'ARRAY', items: { type: 'STRING' } },
   },
 };
@@ -100,6 +102,12 @@ export function normalise(raw: unknown, allowCode = false): HintResponse {
   const parsed = HintResponseSchema.safeParse({
     hint: typeof obj.hint === 'string' ? obj.hint.trim().slice(0, 600) : '',
     steps: clean(obj.steps, 4),
+    ...(Number.isInteger(obj.line) && (obj.line as number) >= 1 && (obj.line as number) <= 9999
+      ? { line: obj.line }
+      : {}),
+    ...(typeof obj.quote === 'string' && obj.quote.trim() && obj.quote.trim().length <= 200
+      ? { quote: obj.quote.trim() }
+      : {}),
     ...(allowCode && cleanCode(obj.code) ? { code: cleanCode(obj.code) } : {}),
   });
   if (!parsed.success) throw new ProviderError('model returned an unusable shape', 502);
@@ -224,10 +232,12 @@ export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 const OPENAI_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['hint', 'steps'],
+  required: ['hint', 'steps', 'line', 'quote'],
   properties: {
     hint: { type: 'string' },
     steps: { type: 'array', items: { type: 'string' } },
+    line: { type: ['integer', 'null'] },
+    quote: { type: ['string', 'null'] },
   },
 };
 
@@ -236,7 +246,7 @@ export function openAISchema(codeMode: boolean) {
   return codeMode
     ? {
         ...OPENAI_SCHEMA,
-        required: ['hint', 'steps', 'code'],
+        required: [...OPENAI_SCHEMA.required, 'code'],
         properties: { ...OPENAI_SCHEMA.properties, code: { type: ['string', 'null'] } },
       }
     : OPENAI_SCHEMA;
@@ -314,7 +324,7 @@ export class OpenAIProvider implements LLMProvider {
   async hint(req: ProxyRequest): Promise<HintResponse> {
     const codeMode = codeAllowedInReply(req);
     const content = await this.complete(buildMessages(req), {
-      maxTokens: codeMode ? 1800 : 500,
+      maxTokens: codeMode ? 1800 : 600,
       name: 'hint',
       schema: openAISchema(codeMode),
     });

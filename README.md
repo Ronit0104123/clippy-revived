@@ -5,9 +5,9 @@ Clippy is back: it notices when you're stuck and gives you a hint before you ask
 A Chrome extension that notices when you're stuck on a LeetCode problem (runs that keep
 failing, the same error twice, time well past what the difficulty warrants) or on a
 YouTube video (rewinding the same part again and again).
-When it sees you're stuck, it shows a direct hint about your code, your failing test or
+When it sees you're stuck, it asks if you want a hint. Say yes and it points at your code, your failing test or
 the part of the video you keep rewinding. On LeetCode it reads your code line by line,
-traces it against the failing test, and points at the line that's wrong. If your code looks
+traces it against the failing test, and points at the line to look at, without giving the fix away. If your code looks
 right, it says so instead of inventing a bug. No screenshots and nothing to copy and paste.
 You can ask for a stronger hint in two steps: nudge, then approach, then walkthrough.
 It never sends anything from a site until you turn it on there once. Built for the Kiroween hackathon, Resurrection
@@ -25,24 +25,41 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
 2. **One opt-in per site.** The first time you're stuck on a site, Clippy shows what it
    would send (with the exact text one click away) and asks you to turn hints on there.
    The opt-in is stored in the background, and requests from sites without it are refused.
-3. **Then it just helps.** Next time you're stuck, the hint is fetched and shown right
-   away. Your code is sent with line numbers, next to your latest failing test, so the hint
+3. **It asks, then hints.** Next time you're stuck, Clippy asks "Want a hint?" and fetches one
+   only after you say yes. Your code is sent with line numbers, next to your latest failing test, so the hint
    can say "line 7" and why. It also knows the time spent and the number of failed runs.
 4. **A hint ladder.** _Nudge_ points at what's wrong without naming the technique.
    _Approach_ names it. _Walkthrough_ outlines the algorithm, but never the final code
    unless you turn on code mode (see below).
-   **Too early**, **Not helpful** and **Snooze** tune how often it steps in.
-5. **Code mode (off by default).** If you'd rather be given the answer, turn on
-   _Settings → Code mode → Let Clippy write the solution_ in the popup. Nudge and Approach stay
+   **Not now**, **Not helpful** and **Snooze** tune how often it steps in.
+5. **Ready-made tips.** Random typing, wrong brackets and syntax errors get an instant tip that
+   names the line and what kind of thing to look for. The fix stays behind **Show the fix**. These are made on your device: no AI call, nothing sent.
+6. **Shows you where.** With a hint open, Clippy lights up the line in your editor and, when you
+   missed something, the sentence in the problem. It draws on top of the page and never changes it.
+7. **Code mode (off by default).** If you'd rather be given the answer, turn on
+   _Settings → Let Clippy write the solution_ in the popup. Nudge and Approach stay
    hints. The Walkthrough (level 3) then also includes the corrected code (or a complete
    solution if you have none) in a code block with a **Copy** button. It skips the learning
    step, so it is your call. Only the popup can change it; a page can't.
-6. **Chat with Clippy (LeetCode only).** Prefer to ask? Press **Chat with Clippy** on the hint
+8. **Chat with Clippy (LeetCode only).** Prefer to ask? Press **Chat with Clippy** on the hint
    card, or in the popup next to _Ask Clippy for a hint_. Ask things like "what is wrong with
    my loop?" and Clippy answers about your code as it is _right now_ (it re-reads your editor
    and latest failing test with every message), may ask a question back, and refers to lines.
    It won't give you the full solution unless code mode is on, and then only when you ask for
    it. The conversation lives in the page's memory and is dropped when you close the card.
+
+## Languages
+
+Clippy knows every language LeetCode offers. Hints work in all of them.
+
+| What is checked on your device     | Languages                                                                     |
+| ---------------------------------- | ----------------------------------------------------------------------------- |
+| Syntax, brackets and random typing | Python, JavaScript, TypeScript, Java, C, C++, PHP, Rust, Go                   |
+| Syntax and random typing           | Elixir                                                                        |
+| Brackets and random typing         | C#, Kotlin, Swift, Dart, Scala, Racket, MySQL, SQL Server, Oracle, PostgreSQL |
+| Random typing only                 | Ruby, Erlang, Bash                                                            |
+
+Syntax checks need a reliable grammar, so the other languages don't have them yet.
 
 ## Kiro features used
 
@@ -84,7 +101,7 @@ npm run pages -w @clippy/extension          # mock pages on http://localhost:518
 ```
 
 Open `http://localhost:5180/coding.html`, press **Run** a few times (it fails on purpose)
-and undo in the editor. Turn on _Settings → Show the detection overlay_ to watch the
+and undo in the editor. Turn on _Settings → Advanced → Detection overlay_ to watch the
 score. `npm run replay -w @clippy/extension` replays a recorded session in the terminal.
 
 To point the extension at a deployed proxy, set `PROXY_URL` in a repo-root `.env`
@@ -94,13 +111,13 @@ To point the extension at a deployed proxy, set `PROXY_URL` in a repo-root `.env
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and which files to read first.
 
-| Path                       | What                                                                                     |
-| -------------------------- | ---------------------------------------------------------------------------------------- |
-| `extension/src/core`       | Pure logic: detector, classifier, context extraction, redaction, prefs                   |
-| `extension/src/content`    | Signal collectors, on-page helper card, debug overlay                                    |
-| `extension/src/background` | Validated message router, proxy client, per-site opt-in                                  |
-| `extension/src/popup`      | Popup UI (Home, What was sent, Settings)                                                 |
-| `proxy/`                   | Cloudflare Worker: `/hint` and `/chat`, validation, rate limits, prompts, Gemini adapter |
+| Path                       | What                                                                        |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `extension/src/core`       | Pure logic: detector, classifier, context extraction, redaction, prefs      |
+| `extension/src/content`    | Signal collectors, on-page helper card, debug overlay                       |
+| `extension/src/background` | Validated message router, proxy client, per-site opt-in                     |
+| `extension/src/popup`      | Popup UI (one home screen; settings behind the gear)                        |
+| `proxy/`                   | Cloudflare Worker: `/hint` and `/chat`, validation, limits, prompts, Gemini |
 
 ## Permissions justification
 
@@ -118,14 +135,16 @@ is disabled in the manifest.
 ## Data policy
 
 - **Until you turn hints on for a site:** no network requests from that site. Detection is
-  entirely local. You can turn a site off at any time in the popup.
+  entirely local, including a check of the code in the editor. You can turn a site off at any time in the popup.
 - **After that, when you're stuck:** the visible problem text (redacted, capped at 4,000
-  characters) is sent to the rate-limited proxy, which forwards it to Gemini (or to OpenAI
+  characters) is sent to the proxy, which forwards it to Gemini (or to OpenAI
   when no Gemini key is set). On coding pages two more pieces go with it, each in its own
   field: the code in your editor, redacted, with line numbers and the editor's language
   (capped at 6,000 characters), and your latest failing test result: input, output,
   expected and error (capped at 1,500 characters). The request also says whether code
   mode is on. The proxy logs no content.
+  To enforce its daily limit it keeps a count per network under a scrambled (salted hash) form of
+  your IP address, wiped each day.
 - **If you chat (LeetCode only):** each message you send goes with the conversation so far
   (the last 10 turns, 1,000 characters each) and, **every time**, your current code, latest
   failing test and the problem text, redacted exactly as for hints. There is no chat on
@@ -133,7 +152,7 @@ is disabled in the manifest.
   the card; the extension keeps nothing but the latest exchange for _What was sent_. Chat uses
   the same per-site opt-in as hints.
 - **You can audit it:** the opt-in card shows the exact text, and the popup's
-  _What was sent_ tab keeps the last request (a hint or a chat message, with the whole
+  _Settings → What was sent_ keeps the last request (a hint or a chat message, with the whole
   conversation that went with it) until the browser closes.
 - **On YouTube** only the video title, channel, the time range you keep re-watching,
   captions from that part (if CC is on) and a short piece of the description are sent —
@@ -153,6 +172,8 @@ is disabled in the manifest.
 | Vite                          | MIT                              | Build tool                          |
 | @crxjs/vite-plugin            | MIT                              | Chrome extension bundling           |
 | Vitest                        | MIT                              | Unit tests                          |
+| Lezer parsers (@lezer/\*)     | MIT                              | Syntax checks on the device         |
+| lezer-elixir                  | Apache-2.0                       | Elixir grammar                      |
 | zod                           | MIT                              | Message and LLM-response validation |
 | ESLint / typescript-eslint    | MIT / BSD-2-Clause               | Linting                             |
 | Prettier                      | MIT                              | Formatting                          |

@@ -93,6 +93,8 @@ function world(
     now: () => box.now,
     limiter: () => opts.limit !== false,
     allowedExtensionIds: ['abcdefghijklmnop'],
+    daily: () => true,
+    local: false,
     requestId: () => 'test',
   });
 
@@ -540,6 +542,7 @@ describe('chat, end to end', () => {
         },
         allowedExtensionIds: ['abcdefghijklmnop'],
         limiter: () => true,
+        local: true,
         now: () => 0,
         requestId: () => 'test',
       })(

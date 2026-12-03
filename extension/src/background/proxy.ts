@@ -28,7 +28,6 @@ async function post<T>(
   } catch {
     return { ok: false, error: 'network' };
   }
-  if (res.status === 429) return { ok: false, error: 'rate_limited' };
   // 403: this build's extension ID is not on the proxy allowlist.
   if (res.status === 503 || res.status === 403) return { ok: false, error: 'not_configured' };
   if (!res.ok) {
@@ -36,6 +35,8 @@ async function post<T>(
       .json()
       .then((j: unknown) => (j as { error?: unknown }).error)
       .catch(() => undefined);
+    if (res.status === 429)
+      return { ok: false, error: code === 'daily_limit' ? 'daily_limit' : 'rate_limited' };
     return { ok: false, error: code === 'timeout' ? 'timeout' : 'bad_response' };
   }
   const parsed = schema.safeParse(await res.json().catch(() => null));

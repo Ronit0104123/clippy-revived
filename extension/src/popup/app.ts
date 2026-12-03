@@ -32,7 +32,10 @@ export type PopupApi = {
   version: string;
 };
 
-type Tab = 'home' | 'sent' | 'settings';
+/** One home screen. Everything else is one tap behind the gear, with a way back. */
+type View = 'home' | 'settings' | 'sent';
+const BACK = { settings: 'home', sent: 'settings' } as const;
+const VIEW_TITLE = { settings: 'Settings', sent: 'What was sent' } as const;
 type SiteKind = 'unsupported' | 'builtin' | 'other';
 type Load<T> =
   { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; value: T };
@@ -65,8 +68,8 @@ const PAGE_LABEL = {
 /** Why "Ask Clippy" did not run, in words the user can act on. */
 const ASK_NOTE = {
   off: 'Clippy is paused. Turn it on first.',
-  snoozed: 'Clippy is snoozed. Resume it below.',
-  suppressed: 'Help is off for this site. Turn it back on below.',
+  snoozed: 'Clippy is snoozed.',
+  suppressed: 'Clippy is off for this site.',
   busy: 'Clippy is already showing a hint on this page.',
   no_page: 'Reload this page, then try again.',
 } as const;
@@ -78,13 +81,14 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   let url: string | undefined;
   let host: string | undefined;
   let kind: SiteKind = 'unsupported';
-  let current: Tab = 'home';
-  let renderedView: Tab | null = null;
+  let current: View = 'home';
+  let renderedView: View | null = null;
   let sent: Load<LastSent | null> = { state: 'loading' };
   let proxy: ProxyCheck = { state: 'idle' };
   let notice: string | null = null;
   let asking = false;
   let askNote: string | null = null;
+  let advancedOpen = false;
 
   const time = (ms: number) =>
     new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -145,8 +149,9 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     render();
     const r = await api.openChat(tabId);
     asking = false;
-    askNote = r.ok ? 'Opened. Look at the page for the chat.' : ASK_NOTE[r.reason];
+    askNote = r.ok ? null : ASK_NOTE[r.reason];
     render();
+    if (r.ok) window.close(); // the chat is on the page, so get out of the way
   }
 
   async function askClippy() {
@@ -156,46 +161,19 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     render();
     const r = await api.askNow(tabId);
     asking = false;
-    askNote = r.ok ? "Asked. Look at the page for Clippy's card." : ASK_NOTE[r.reason];
+    askNote = r.ok ? null : ASK_NOTE[r.reason];
     render();
-  }
-
-  function askCard() {
-    const b = btn(
-      asking ? 'Asking Clippy…' : 'Ask Clippy for a hint',
-      () => void askClippy(),
-      'btn primary wide',
-      'ask',
-      'bulb',
-    );
-    b.disabled = asking;
-    // Chat is for coding problems only.
-    const chat =
-      tab?.pageType === 'coding'
-        ? btn('Chat with Clippy', () => void openChat(), 'btn wide', 'chat', 'chat')
-        : null;
-    if (chat) chat.disabled = asking;
-    return el('div', { class: 'card' }, [
-      el('p', {
-        class: 'hint',
-        text: 'Stuck now? Skip the wait. The hint uses your code and this page.',
-      }),
-      b,
-      chat,
-      askNote ? el('p', { class: 'hint', text: askNote, attrs: { role: 'status' } }) : null,
-    ]);
+    if (r.ok) window.close(); // the hint is on the page, so get out of the way
   }
 
   // ---------- small builders ----------
-  const btn = (text: string, onClick: () => void, cls = 'btn', id?: string, ic?: IconName) => {
-    const b = el('button', {
+  const btn = (text: string, onClick: () => void, cls = 'btn', id?: string) => {
+    return el('button', {
       class: cls,
+      text,
       attrs: { type: 'button', ...(id ? { 'data-focus': id } : {}) },
       on: { click: onClick },
     });
-    if (ic) b.append(icon(ic, 15));
-    b.append(document.createTextNode(text));
-    return b;
   };
 
   function toggle(opts: {
@@ -203,7 +181,6 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     label: string;
     checked: boolean;
     disabled?: boolean;
-    small?: boolean;
     onChange: (v: boolean) => void;
   }) {
     const input = el('input', {
@@ -218,36 +195,42 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     input.checked = opts.checked;
     input.disabled = !!opts.disabled;
     input.addEventListener('change', () => opts.onChange(input.checked));
-    return el('label', { class: opts.small ? 'switch small' : 'switch' }, [
+    return el('label', { class: 'switch' }, [
       input,
       el('span', { class: 'track' }, [el('span', { class: 'thumb' })]),
     ]);
   }
 
   const skeleton = () =>
-    el('div', { class: 'card', attrs: { 'aria-busy': 'true', 'aria-label': 'Loading' } }, [
+    el('div', { class: 'block', attrs: { 'aria-busy': 'true', 'aria-label': 'Loading' } }, [
       el('div', { class: 'skeleton' }),
       el('div', { class: 'skeleton' }),
     ]);
 
+  const iconBtn = (name: IconName, label: string, id: string, onClick: () => void) =>
+    el(
+      'button',
+      {
+        class: 'icon-btn',
+        attrs: { type: 'button', 'aria-label': label, title: label, 'data-focus': id },
+        on: { click: onClick },
+      },
+      [icon(name, 18)],
+    );
+
   // ---------- header ----------
   function header(s: Status | null) {
-    const [line, tone] = !s
-      ? ['Loading…', '']
-      : !s.enabled
-        ? ['Paused everywhere', 'warn']
-        : s.snoozedUntil
-          ? [`Snoozed until ${time(s.snoozedUntil)}`, 'warn']
-          : ['On', 'on'];
+    if (current !== 'home') {
+      const view = current;
+      return el('header', {}, [
+        iconBtn('back', 'Back', 'back', () => go(BACK[view])),
+        el('h1', { text: VIEW_TITLE[view] }),
+      ]);
+    }
     return el('header', {}, [
-      el('span', { class: 'logo' }, [mascot(24)]),
-      el('div', { class: 'brand' }, [
-        el('h1', { text: 'Clippy' }),
-        el('p', { class: 'pill', attrs: { 'data-tone': tone } }, [
-          el('span', { class: 'pill-dot' }),
-          el('span', { text: line, attrs: { 'data-testid': 'global-status' } }),
-        ]),
-      ]),
+      el('h1', { text: 'Clippy' }),
+      el('span', { class: 'grow' }),
+      iconBtn('gear', 'Settings', 'settings', () => go('settings')),
       toggle({
         id: 'main-toggle',
         label: 'Clippy on or off',
@@ -258,226 +241,126 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     ]);
   }
 
-  // ---------- tabs ----------
-  function tabs() {
-    const items: Array<[Tab, string]> = [
-      ['home', 'Home'],
-      ['sent', 'What was sent'],
-      ['settings', 'Settings'],
-    ];
-    const list = el(
-      'div',
-      { attrs: { role: 'tablist', 'aria-label': 'Sections' } },
-      items.map(([key, label]) =>
-        el('button', {
-          text: label,
-          attrs: {
-            role: 'tab',
-            id: `tab-${key}`,
-            'aria-controls': `panel-${key}`,
-            'aria-selected': String(current === key),
-            tabindex: current === key ? '0' : '-1',
-            'data-focus': `tab-${key}`,
-          },
-          on: { click: () => select(key) },
-        }),
-      ),
-    );
-    list.addEventListener('keydown', (e) => {
-      const k = (e as KeyboardEvent).key;
-      const i = items.findIndex(([key]) => key === current);
-      const next =
-        k === 'ArrowRight'
-          ? i + 1
-          : k === 'ArrowLeft'
-            ? i - 1
-            : k === 'Home'
-              ? 0
-              : k === 'End'
-                ? items.length - 1
-                : null;
-      if (next === null) return;
-      e.preventDefault();
-      const target = items[(next + items.length) % items.length];
-      if (target) select(target[0], true);
-    });
-    return list;
-  }
-
-  function select(t: Tab, focus = false) {
-    current = t;
+  function go(to: View) {
+    const from = current;
+    current = to;
     notice = null;
-    if (t === 'sent') void loadSent();
+    if (to === 'sent') void loadSent();
     render();
-    if (focus) container.querySelector<HTMLElement>(`#tab-${t}`)?.focus();
+    // Land on the way back, or on what was pressed to get here.
+    const id = to === 'home' ? 'settings' : to === 'settings' && from === 'sent' ? 'sent' : 'back';
+    container.querySelector<HTMLElement>(`[data-focus="${id}"]`)?.focus();
   }
 
-  const panel = (key: Tab, children: Array<Node | null>) =>
-    el(
-      'section',
-      {
-        class: 'panel',
-        attrs: {
-          role: 'tabpanel',
-          id: `panel-${key}`,
-          'aria-labelledby': `tab-${key}`,
-          tabindex: '0',
-        },
-      },
-      children,
-    );
+  const panel = (key: View, children: Array<Node | null>) =>
+    el('section', { class: 'panel', attrs: { id: `panel-${key}` } }, children);
+
+  const item = (title: string, control: Node, sub?: string) =>
+    el('div', { class: 'item' }, [
+      el('div', { class: 'item-text' }, [
+        el('p', { class: 'title', text: title }),
+        sub ? el('p', { class: 'host', text: sub }) : null,
+      ]),
+      control,
+    ]);
 
   // ---------- Home ----------
-  function home(s: Status) {
-    const now = api.now();
-    const reason = blockedReason(s, now);
-    let big: string, sub: string, tone: string, ic: IconName;
-    let reload = false;
+  type Hero = { title: string; sub?: string; action?: Node | null; asleep?: boolean };
+
+  /** What to say, and the one thing to do about it. */
+  function hero(s: Status, site: string): Hero {
+    const reason = blockedReason(s, api.now());
+    const main = (text: string, id: string, onClick: () => void) =>
+      btn(text, onClick, 'btn primary', id);
     if (!s.enabled)
-      [big, sub, tone, ic] = [
-        'Paused',
-        'Clippy is off everywhere. Nothing is being watched.',
-        'muted',
-        'pause',
-      ];
-    else if (tab && reason === 'snoozed')
-      [big, sub, tone, ic] = [
-        `Snoozed until ${time(s.snoozedUntil ?? now)}`,
-        'Clippy will not ask until then.',
-        'warn',
-        'moon',
-      ];
-    else if (tab && reason === 'suppressed')
-      [big, sub, tone, ic] = [
-        'Not asking on this site',
-        'Turn on Help on this site to start again.',
-        'muted',
-        'slash',
-      ];
-    else if (tab)
-      [big, sub, tone, ic] = [
-        'Watching this tab',
-        `${tab.problem ? 'LeetCode problem' : tab.video ? 'YouTube video' : PAGE_LABEL[tab.pageType]} · detection runs on this device`,
-        'on',
-        'eye',
-      ];
-    else if (kind === 'unsupported')
-      [big, sub, tone, ic] = [
-        'Not available here',
-        "Clippy can't run on browser pages.",
-        'muted',
-        'slash',
-      ];
-    else if (kind === 'builtin') {
-      [big, sub, tone, ic] = [
-        'Reload to start',
-        'This page was open before Clippy started.',
-        'warn',
-        'refresh',
-      ];
-      reload = true;
-    } else
-      [big, sub, tone, ic] = [
-        'Clippy works on LeetCode and YouTube',
-        'Open a LeetCode problem or a YouTube video to get started.',
-        'muted',
-        'globe',
-      ];
+      return {
+        title: 'Clippy is off',
+        asleep: true,
+        action: main('Turn on', 'turn-on', () => void act({ type: 'setEnabled', enabled: true })),
+      };
+    if (kind === 'unsupported') return { title: "Clippy can't run on this page", asleep: true };
+    if (kind === 'other') {
+      if (/(^|\.)youtube\.com$/.test(host ?? ''))
+        return { title: 'Open a video to start', sub: 'Clippy helps when you keep rewinding.' };
+      if (/(^|\.)leetcode\.com$/.test(host ?? ''))
+        return { title: 'Open a problem to start', sub: 'Clippy helps when you get stuck.' };
+      return {
+        title: 'Clippy helps when you get stuck',
+        sub: 'It works on LeetCode problems and YouTube videos.',
+        action: el('a', {
+          class: 'btn primary',
+          text: 'Open LeetCode',
+          attrs: {
+            href: 'https://leetcode.com/problemset/',
+            target: '_blank',
+            rel: 'noreferrer',
+            'data-focus': 'open',
+          },
+        }),
+      };
+    }
+    if (reason === 'snoozed')
+      return {
+        title: `Asleep until ${time(s.snoozedUntil ?? api.now())}`,
+        asleep: true,
+        action: main('Wake up', 'wake', () => void act({ type: 'setSnooze', on: false })),
+      };
+    if (reason === 'suppressed')
+      return {
+        title: `Off for ${site}`,
+        asleep: true,
+        action: main('Turn on here', 'turn-on-here', () => void setSite(true)),
+      };
+    if (!tab)
+      return {
+        title: 'Reload to start',
+        sub: 'This page was open before Clippy.',
+        action:
+          tabId === undefined
+            ? null
+            : main(
+                'Reload page',
+                'reload',
+                () => void api.reloadTab(tabId!).then(() => window.close()),
+              ),
+      };
+    const ask = main(asking ? 'One moment…' : 'Get a hint', 'ask', () => void askClippy());
+    ask.disabled = asking;
+    if (tab.problem?.solved) return { title: 'Solved. Nice work!', action: ask };
+    return tab.evidence.length
+      ? { title: 'Want a hint?', sub: tab.evidence.slice(0, 2).join(', '), action: ask }
+      : { title: "I'm here if you get stuck", action: ask };
+  }
 
-    const siteOn = kind === 'builtin' && !s.suppressed;
-    const initial = (h: string | undefined) =>
-      (h ?? '?')
-        .replace(/^www\./, '')
-        .charAt(0)
-        .toUpperCase();
+  function chatButton() {
+    const b = btn('Chat with Clippy', () => void openChat(), 'btn wide', 'chat');
+    b.disabled = asking;
+    return b;
+  }
 
+  function home(s: Status) {
+    const reason = blockedReason(s, api.now());
+    const site = host?.replace(/^www\./, '') ?? 'this site';
+    const h = hero(s, site);
     return panel('home', [
-      el('div', { class: 'hero', attrs: { 'data-tone': tone } }, [
-        el('span', { class: 'hero-icon' }, [icon(ic, 20)]),
-        el('div', { class: 'hero-text' }, [
-          el('p', { class: 'big', text: big, attrs: { 'data-testid': 'tab-status' } }),
-          el('p', { class: 'hint', text: sub }),
-        ]),
+      el('div', { class: h.asleep ? 'hero asleep' : 'hero' }, [
+        el('span', { class: 'face' }, [mascot(36)]),
+        el('p', { class: 'big', text: h.title, attrs: { 'data-testid': 'tab-status' } }),
+        h.sub ? el('p', { class: 'hint', text: h.sub }) : null,
+        h.action ?? null,
+        // Chat is for coding problems only, and only where Clippy can run.
+        !reason && tab?.pageType === 'coding' && !tab.problem?.solved ? chatButton() : null,
+        askNote ? el('p', { class: 'hint', text: askNote, attrs: { role: 'status' } }) : null,
       ]),
-      reload && tabId !== undefined
-        ? btn(
-            'Reload page',
-            () => void api.reloadTab(tabId!).then(() => window.close()),
-            'btn primary wide',
-            'reload',
-            'refresh',
-          )
+      !reason && tab?.problem ? problemCard(tab.problem) : null,
+      !reason && tab?.video ? videoCard(tab.video) : null,
+      // Only where Clippy can run, and only while it is on: no dead switches.
+      kind === 'builtin' && !reason
+        ? el('div', { class: 'quick' }, [
+            btn('Snooze 30 min', () => void act({ type: 'setSnooze', on: true }), 'link', 'snooze'),
+            btn(`Turn off for ${site}`, () => void setSite(false), 'link', 'site-off'),
+          ])
         : null,
-      tab?.problem ? problemCard(tab.problem) : null,
-      tab?.video ? videoCard(tab.video) : null,
-      tab && !reason && !tab.problem?.solved ? meterCard(tab) : null,
-      tab && !reason ? askCard() : null,
-      el('div', { class: 'group' }, [
-        el('div', { class: 'item' }, [
-          el('span', { class: 'avatar', text: initial(host) }),
-          el('div', { class: 'item-text' }, [
-            el('p', { class: 'title', text: 'Help on this site' }),
-            el('p', { class: 'host', text: host ?? 'No site' }),
-          ]),
-          toggle({
-            id: 'site-toggle',
-            label: `Help on ${host ?? 'this site'}`,
-            checked: siteOn,
-            disabled: kind !== 'builtin' || !s.enabled,
-            small: true,
-            onChange: (v) => void setSite(v),
-          }),
-        ]),
-        kind === 'builtin' && host
-          ? el('div', { class: 'item' }, [
-              el('span', { class: 'item-icon' }, [icon('bulb', 16)]),
-              el('div', { class: 'item-text' }, [
-                el('p', { class: 'title', text: 'Auto hints' }),
-                el('p', {
-                  class: 'host',
-                  text: s.autoHints
-                    ? 'Hints appear on their own when you are stuck'
-                    : 'Off: Clippy asks before sending anything',
-                }),
-              ]),
-              toggle({
-                id: 'auto-toggle',
-                label: `Auto hints on ${host}`,
-                checked: s.autoHints,
-                disabled: !siteOn,
-                small: true,
-                onChange: (v) => void (host && setAuto(host, v)),
-              }),
-            ])
-          : null,
-        s.enabled
-          ? el('div', { class: 'item' }, [
-              el('span', { class: 'item-icon' }, [icon(s.snoozedUntil ? 'moon' : 'clock', 16)]),
-              el('div', { class: 'item-text' }, [
-                el('p', { class: 'title', text: s.snoozedUntil ? 'Snoozed' : 'Need focus time?' }),
-                el('p', {
-                  class: 'host',
-                  text: s.snoozedUntil
-                    ? `Until ${time(s.snoozedUntil)} on all sites`
-                    : 'Pause prompts for 30 minutes',
-                }),
-              ]),
-              s.snoozedUntil
-                ? btn(
-                    'Resume',
-                    () => void act({ type: 'setSnooze', on: false }),
-                    'btn small',
-                    'snooze',
-                  )
-                : btn(
-                    'Snooze',
-                    () => void act({ type: 'setSnooze', on: true }),
-                    'btn small',
-                    'snooze',
-                  ),
-            ])
-          : null,
-      ]),
     ]);
   }
 
@@ -488,26 +371,19 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     const fill = el('div', { class: ratio >= 1 ? 'fill hot' : 'fill' });
     fill.style.width = `${Math.min(100, ratio * 100)}%`;
     const name = p.slug.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
-    return el('div', { class: 'card problem', attrs: { 'data-testid': 'problem' } }, [
+    return el('div', { class: 'problem', attrs: { 'data-testid': 'problem' } }, [
       el('div', { class: 'row' }, [
         el('p', { class: 'title problem-name', text: name }),
         p.difficulty
-          ? el('span', {
-              class: `difficulty ${p.difficulty}`,
-              text: DIFFICULTY_LABEL[p.difficulty],
-            })
-          : el('span', { class: 'difficulty', text: 'Difficulty unknown' }),
+          ? el('span', { class: 'difficulty', text: DIFFICULTY_LABEL[p.difficulty] })
+          : null,
       ]),
       p.solved
         ? el('p', { class: 'solved' }, [
             icon('check', 16),
-            el('span', { text: `Solved in ${mins} min. Clippy will stay quiet on this one.` }),
+            el('span', { text: `Solved in ${mins} min` }),
           ])
-        : el('div', { class: 'budget' }, [
-            el('div', { class: 'row' }, [
-              el('span', { class: 'hint', text: 'Time on this problem' }),
-              el('span', { class: 'nums', text: `${mins} / ${budget} min` }),
-            ]),
+        : el('div', { class: 'block' }, [
             el(
               'div',
               {
@@ -522,78 +398,26 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
               },
               [fill],
             ),
-            el('p', {
-              class: 'hint',
-              text: `${p.failedRuns} failed run${p.failedRuns === 1 ? '' : 's'} · budget for ${
-                status.state === 'ready' && status.value.practiceMode === 'interview'
-                  ? 'interview pace'
-                  : 'practice'
-              }`,
-            }),
+            el('div', { class: 'row' }, [
+              el('span', { class: 'nums', text: `${mins} / ${budget} min` }),
+              el('span', {
+                class: 'nums',
+                text: `${p.failedRuns} failed run${p.failedRuns === 1 ? '' : 's'}`,
+              }),
+            ]),
           ]),
     ]);
   }
 
   function videoCard(v: NonNullable<TabState['video']>) {
-    return el('div', { class: 'card problem', attrs: { 'data-testid': 'video' } }, [
-      el('div', { class: 'row' }, [
-        el('p', { class: 'title problem-name', text: v.title || 'YouTube video' }),
-        el('span', { class: 'difficulty', text: 'Video' }),
-      ]),
+    return el('div', { class: 'problem', attrs: { 'data-testid': 'video' } }, [
+      el('p', { class: 'title problem-name', text: v.title || 'YouTube video' }),
       el('p', {
         class: 'hint',
         text: v.segment
-          ? `Rewound to ${fmtClock(v.segment.start)}–${fmtClock(v.segment.end)} ${v.rewinds}× · Clippy asks after 4`
-          : 'No rewinds yet. Clippy asks if you keep going back to the same part.',
+          ? `Rewound to ${fmtClock(v.segment.start)}–${fmtClock(v.segment.end)} ${v.rewinds}×`
+          : 'Turn on captions (CC) for better hints.',
       }),
-      el('p', {
-        class: 'hint',
-        text: 'Tip: turn on captions (CC) so hints can cover what was said.',
-      }),
-    ]);
-  }
-
-  function meterCard(t: TabState) {
-    const max = Math.max(t.threshold * 1.5, t.score, 1);
-    const pct = (n: number) => `${Math.min(100, (n / max) * 100)}%`;
-    const fill = el('div', { class: t.score >= t.threshold ? 'fill hot' : 'fill' });
-    fill.style.width = pct(t.score);
-    const mark = el('div', { class: 'mark', attrs: { title: 'Clippy asks here' } });
-    mark.style.left = pct(t.threshold);
-    return el('div', { class: 'card meter' }, [
-      el('div', { class: 'row' }, [
-        el('h2', { text: 'Right now' }),
-        el('span', { class: 'nums', text: `${t.score.toFixed(1)} / ${t.threshold.toFixed(1)}` }),
-      ]),
-      el(
-        'div',
-        {
-          class: 'bar',
-          attrs: {
-            role: 'meter',
-            'aria-label': 'Struggle score',
-            'aria-valuemin': '0',
-            'aria-valuemax': String(Math.round(max * 10) / 10),
-            'aria-valuenow': String(t.score),
-          },
-        },
-        [fill, mark],
-      ),
-      el('div', { class: 'scale', attrs: { 'aria-hidden': 'true' } }, [
-        el('span', { text: 'Calm' }),
-        el('span', { text: 'Clippy asks' }),
-        el('span', { text: 'Stuck' }),
-      ]),
-      t.evidence.length
-        ? el(
-            'ul',
-            { class: 'tags' },
-            t.evidence.map((e) => el('li', { text: e })),
-          )
-        : el('p', {
-            class: 'hint',
-            text: 'No signs of struggle yet. Clippy asks only when it is fairly sure.',
-          }),
     ]);
   }
 
@@ -607,19 +431,16 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
           attrs: { role: 'alert' },
           text: "Couldn't load the last request.",
         }),
-        el('div', { class: 'actions' }, [
-          btn('Try again', () => void loadSent(), 'btn', 'retry', 'refresh'),
-        ]),
+        el('div', { class: 'actions' }, [btn('Try again', () => void loadSent(), 'btn', 'retry')]),
       ]);
     const v = sent.value;
     if (!v)
       return panel('sent', [
         el('div', { class: 'empty', attrs: { 'data-testid': 'sent-empty' } }, [
-          el('span', { class: 'empty-icon' }, [icon('shield', 24)]),
-          el('p', { class: 'title', text: 'Nothing has been sent' }),
+          el('p', { class: 'big', text: 'Nothing has been sent' }),
           el('p', {
             class: 'hint',
-            text: 'Clippy only sends page text on sites where you turned on hints. The last request will show up here.',
+            text: 'When Clippy sends something, you will see exactly what it was here.',
           }),
         ]),
         notice ? el('p', { class: 'hint center', text: notice, attrs: { role: 'status' } }) : null,
@@ -648,36 +469,23 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         : undefined,
     };
     return panel('sent', [
-      el('div', { class: 'card' }, [
-        el('div', { class: 'row' }, [
-          el('h2', { text: 'Last request' }),
-          el('span', {
-            class: 'chip-label',
-            text: v.kind === 'chat' ? 'Chat' : LEVEL_LABEL[v.level ?? 1],
-          }),
-        ]),
-        el('dl', { class: 'meta' }, [
-          el('dt', { text: 'Sent' }),
-          el('dd', { text: time(v.at) }),
-          el('dt', { text: 'Site' }),
-          el('dd', { text: v.host }),
-          el('dt', { text: 'Page' }),
-          el('dd', { text: PAGE_LABEL[v.pageType] }),
-        ]),
+      el('div', { class: 'status' }, [
+        el('p', {
+          class: 'hint',
+          text: `${time(v.at)} · ${v.host} · ${PAGE_LABEL[v.pageType]} · ${v.kind === 'chat' ? 'Chat' : LEVEL_LABEL[v.level ?? 1]}`,
+        }),
       ]),
       contextView(shown, { testId: 'sent-text' }),
       el('details', {}, [
         el('summary', { text: 'Full request (exact bytes)' }),
         el('pre', { class: 'raw', text: v.body, attrs: { tabindex: '0' } }),
       ]),
-      el('div', { class: 'note' }, [
-        icon('shield', 16),
-        el('span', {
-          text: 'Kept only until you close the browser. The hint service keeps no copy.',
-        }),
-      ]),
+      el('p', {
+        class: 'hint',
+        text: 'Kept only until you close the browser. The hint service keeps no copy.',
+      }),
       el('div', { class: 'actions' }, [
-        btn('Clear data', () => void clearSent(), 'btn danger', 'clear', 'trash'),
+        btn('Clear data', () => void clearSent(), 'btn danger', 'clear'),
       ]),
     ]);
   }
@@ -709,28 +517,22 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     const learned = (Object.entries(s.scale) as Array<[keyof typeof PAGE_LABEL, number]>).filter(
       ([, v]) => v !== 1,
     );
-    const debug = el('input', {
-      attrs: { type: 'checkbox', role: 'switch', id: 'debug', 'data-focus': 'debug' },
-    });
-    debug.checked = s.debug;
-    debug.addEventListener('change', () => void act({ type: 'setDebug', enabled: debug.checked }));
-
-    const section = (ic: IconName, title: string, children: Array<Node | null>, titleId?: string) =>
-      el('div', { class: 'card' }, [
-        el('div', { class: 'section-head' }, [
-          icon(ic, 16),
-          el('h2', { text: title, attrs: titleId ? { id: titleId } : {} }),
-        ]),
+    const section = (title: string | null, children: Array<Node | null>, titleId?: string) =>
+      el('div', { class: 'block' }, [
+        title ? el('h2', { text: title, attrs: titleId ? { id: titleId } : {} }) : null,
         ...children,
       ]);
-
-    const proxyTone =
-      proxy.state !== 'done' ? '' : proxy.reachable && proxy.configured ? 'on' : 'warn';
-    const initial = (h: string) =>
-      h
-        .replace(/^www\./, '')
-        .charAt(0)
-        .toUpperCase();
+    const hostList = (hosts: string[], label: string, id: string, off: (h: string) => void) =>
+      el(
+        'ul',
+        { class: 'sites' },
+        hosts.map((h) =>
+          el('li', {}, [
+            el('span', { class: 'site-name', text: h }),
+            btn(label, () => off(h), 'btn small', `${id}-${h}`),
+          ]),
+        ),
+      );
 
     const practice = el(
       'div',
@@ -757,17 +559,56 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       }),
     );
 
-    return panel('settings', [
+    const advanced = el('details', { class: 'advanced' }, [
+      el('summary', { text: 'Advanced', attrs: { 'data-focus': 'advanced' } }),
+      el('div', { class: 'stack' }, [
+        el('div', { class: 'item flat' }, [
+          el('div', { class: 'item-text' }, [
+            el('p', { class: 'title', text: 'Hint service' }),
+            el('p', {
+              class: 'host',
+              text: describeProxy(proxy),
+              attrs: { role: 'status', 'data-testid': 'proxy-status' },
+            }),
+          ]),
+          btn(
+            proxy.state === 'checking' ? 'Checking…' : 'Test',
+            () => void checkProxy(),
+            'btn small',
+            'proxy',
+          ),
+        ]),
+        el('div', { class: 'item flat' }, [
+          el('div', { class: 'item-text' }, [
+            el('label', { class: 'title', text: 'Detection overlay', attrs: { for: 'debug' } }),
+            el('p', { class: 'host', text: 'Show the live score on pages.' }),
+          ]),
+          toggle({
+            id: 'debug',
+            label: 'Detection overlay',
+            checked: s.debug,
+            onChange: (v) => void act({ type: 'setDebug', enabled: v }),
+          }),
+        ]),
+        el('p', { class: 'host', text: `Version ${api.version}` }),
+      ]),
+    ]);
+    // Re-renders replace the element, so remember whether it was open.
+    advanced.open = advancedOpen;
+    advanced.addEventListener('toggle', () => {
+      if (advanced.isConnected) advancedOpen = advanced.open;
+    });
+
+    const leetcode = [
       section(
-        'clock',
-        'Practice style',
+        'LeetCode practice style',
         [
           practice,
           el('p', { class: 'hint', text: PRACTICE.find(([v]) => v === s.practiceMode)?.[2] ?? '' }),
         ],
         'practice-label',
       ),
-      section('code', 'Code mode', [
+      section(null, [
         el('div', { class: 'item flat' }, [
           el('div', { class: 'item-text' }, [
             el('label', {
@@ -775,37 +616,39 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
               text: 'Let Clippy write the solution',
               attrs: { for: 'allow-code' },
             }),
-            el('p', {
-              class: 'host',
-              text: 'Skips the learning step: a level 3 hint, and chat replies you ask for, include the full code.',
-            }),
           ]),
           toggle({
             id: 'allow-code',
             label: 'Let Clippy write the solution',
             checked: s.allowCode,
-            small: true,
             onChange: (v) => void act({ type: 'setAllowCode', allowed: v }),
           }),
         ]),
         el('p', {
           class: 'hint',
           text: s.allowCode
-            ? 'On. Your code is still redacted before it is sent, and levels 1 and 2 stay hints.'
-            : 'Off. Hints point the way and never include the solution.',
+            ? 'Level 3 hints and chat replies you ask for include the full code; levels 1 and 2 stay hints. Your code is still redacted before it is sent.'
+            : 'Skips the learning step. When off, hints never include the solution.',
         }),
       ]),
+    ];
+    // LeetCode-only settings would just confuse someone on YouTube.
+    const onYouTube = /(^|\.)youtube\.com$/.test(host ?? '');
+
+    // The site in this tab has its own switch.
+    const others = s.autoHosts.filter((h) => kind !== 'builtin' || h !== host);
+
+    return panel('settings', [
       section(
-        'sliders',
         'How often Clippy offers help',
         [
           seg,
-          el('p', {
-            class: 'hint',
-            text: learned.length
-              ? `Also adjusted from your answers: ${learned.map(([k, v]) => `${PAGE_LABEL[k]} ${v > 1 ? 'less' : 'more'} often`).join(', ')}.`
-              : 'Clippy also adapts when you mark a hint helpful or too early.',
-          }),
+          learned.length
+            ? el('p', {
+                class: 'hint',
+                text: `Adjusted from your answers: ${learned.map(([k, v]) => `${PAGE_LABEL[k]} ${v > 1 ? 'less' : 'more'} often`).join(', ')}.`,
+              })
+            : null,
           learned.length
             ? el('div', { class: 'actions' }, [
                 btn(
@@ -813,84 +656,55 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
                   () => void act({ type: 'resetLearning' }),
                   'btn small',
                   'reset',
-                  'refresh',
                 ),
               ])
             : null,
         ],
         'sens-label',
       ),
-      section('bulb', 'Auto hints', [
-        s.autoHosts.length
-          ? el(
-              'ul',
-              { class: 'sites' },
-              s.autoHosts.map((h) =>
-                el('li', {}, [
-                  el('span', { class: 'avatar small', text: initial(h) }),
-                  el('span', { class: 'site-name', text: h }),
-                  btn('Turn off', () => void setAuto(h, false), 'btn small', `auto-${h}`),
-                ]),
-              ),
-            )
-          : el('p', {
-              class: 'hint',
-              text: 'No sites yet. Clippy asks once per site before it sends anything.',
-            }),
-      ]),
-      section('slash', 'Blocked sites', [
-        s.blockedHosts.length
-          ? el(
-              'ul',
-              { class: 'sites' },
-              s.blockedHosts.map((h) =>
-                el('li', {}, [
-                  el('span', { class: 'avatar small', text: initial(h) }),
-                  el('span', { class: 'site-name', text: h }),
-                  btn(
-                    'Remove',
-                    () => void act({ type: 'setSuppressed', host: h, suppressed: false }),
-                    'btn small',
-                    `rm-${h}`,
-                  ),
-                ]),
-              ),
-            )
-          : el('p', {
-              class: 'hint',
-              text: 'No blocked sites. Choose "Don\'t ask on this site" on any prompt to add one.',
-            }),
-      ]),
-      section('plug', 'Hint service', [
-        el('p', { class: 'status-line', attrs: { 'data-tone': proxyTone } }, [
-          el('span', { class: 'pill-dot' }),
-          el('span', {
-            text: describeProxy(proxy),
-            attrs: { role: 'status', 'data-testid': 'proxy-status' },
-          }),
-        ]),
-        el('div', { class: 'actions' }, [
-          btn(
-            proxy.state === 'checking' ? 'Checking…' : 'Test connection',
-            () => void checkProxy(),
-            'btn small',
-            'proxy',
-            'refresh',
-          ),
-        ]),
-      ]),
-      section('bug', 'Developer', [
-        el('div', { class: 'item flat' }, [
-          el('div', { class: 'item-text' }, [
-            el('label', { class: 'title', text: 'Detection overlay', attrs: { for: 'debug' } }),
-            el('p', { class: 'host', text: 'Show the live score on pages.' }),
-          ]),
-          el('label', { class: 'switch small' }, [
-            debug,
-            el('span', { class: 'track' }, [el('span', { class: 'thumb' })]),
-          ]),
-        ]),
-      ]),
+      ...(onYouTube ? [] : leetcode),
+      kind === 'builtin' && host
+        ? section(null, [
+            item(
+              `AI hints on ${host.replace(/^www\./, '')}`,
+              toggle({
+                id: 'auto-toggle',
+                label: `AI hints on ${host.replace(/^www\./, '')}`,
+                checked: s.autoHints,
+                disabled: s.suppressed,
+                onChange: (v) => void (host && setAuto(host, v)),
+              }),
+              s.autoHints
+                ? 'On. Clippy still asks before each hint.'
+                : 'Off. Nothing from this site is sent.',
+            ),
+          ])
+        : null,
+      others.length
+        ? section('AI hints on other sites', [
+            hostList(others, 'Turn off', 'auto', (h) => void setAuto(h, false)),
+          ])
+        : null,
+      s.blockedHosts.length
+        ? section('Blocked sites', [
+            hostList(
+              s.blockedHosts,
+              'Remove',
+              'rm',
+              (h) => void act({ type: 'setSuppressed', host: h, suppressed: false }),
+            ),
+          ])
+        : null,
+      el(
+        'button',
+        {
+          class: 'nav',
+          attrs: { type: 'button', 'data-focus': 'sent' },
+          on: { click: () => go('sent') },
+        },
+        [el('span', { text: 'What was sent' }), icon('chevron', 16)],
+      ),
+      section(null, [advanced]),
     ]);
   }
 
@@ -912,20 +726,19 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     } else if (!s) {
       body.push(el('div', { class: 'panel' }, [skeleton()]));
     } else {
-      body.push(el('div', { class: 'tabs-wrap' }, [tabs()]));
       if (current === 'home') body.push(home(s));
       if (current === 'sent') body.push(sentPanel());
       if (current === 'settings') body.push(settings(s));
       if (notice && current !== 'sent')
-        body.push(el('p', { class: 'hint', text: notice, attrs: { role: 'status' } }));
+        body.push(el('p', { class: 'hint notice', text: notice, attrs: { role: 'status' } }));
     }
-    body.push(
-      el('footer', {}, [
-        icon('lock', 13),
-        el('span', { text: 'Detection runs on your device. Nothing is sent until you say yes.' }),
-        el('span', { class: 'version', text: `v${api.version}` }),
-      ]),
-    );
+    if (current === 'home')
+      body.push(
+        el('footer', {}, [
+          icon('lock', 13),
+          el('span', { text: 'Nothing is sent until you say yes' }),
+        ]),
+      );
     // Re-rendering swaps out the scrolling panel, which would jump back to the top
     // (the 1 s poll re-renders whenever the page state changes). Keep the scroll
     // position while the same view stays open; a different view starts at the top.

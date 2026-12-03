@@ -29,6 +29,7 @@ const deps = (over: Partial<Deps> = {}): Deps => ({
   now: () => 0,
   limiter: () => true,
   allowedExtensionIds: [],
+  local: true,
   requestId: () => 'req-1',
   ...over,
 });
@@ -269,7 +270,7 @@ describe('code-aware prompt', () => {
     expect(u).toMatch(/Name that line/);
     expect(u).toMatch(/Only cite line numbers that appear in the user_code block/);
     expect(u).toMatch(/Do NOT invent a bug/);
-    expect(u).toMatch(/no code, or only the starter template/);
+    expect(u).toMatch(/no code, only the starter template/);
   });
 
   it('keeps the three levels, anchored on the line at every level', () => {
@@ -278,6 +279,17 @@ describe('code-aware prompt', () => {
     expect(user({ level: 3 })).toMatch(
       /Level 3 of 3 \(walkthrough\)[^]*complexity[^]*no final code/,
     );
+  });
+
+  it('level 1 only hints: it forbids the fix and asks for checks', () => {
+    for (const allowCode of [false, true]) {
+      const u = user({ level: 1, allowCode });
+      expect(u).toMatch(/Do NOT say how to correct it/);
+      expect(u).toMatch(/Every step is a check/);
+      expect(u).not.toMatch(/what it should do instead/);
+    }
+    for (const level of [2, 3] as const)
+      expect(user({ level })).not.toMatch(/Do NOT say how to correct it/);
   });
 
   it('works with code only, or with a run result and no code', () => {
@@ -549,6 +561,34 @@ describe('provider router', () => {
   });
 });
 
+describe('what to light up', () => {
+  const base = { hint: 'Look at line 3.', steps: ['a', 'b'] };
+  it('keeps a real line number and a short quote', () => {
+    expect(normalise({ ...base, line: 3, quote: ' each element once ' })).toEqual({
+      ...base,
+      line: 3,
+      quote: 'each element once',
+    });
+  });
+
+  it.each([
+    [{ line: null, quote: null }],
+    [{ line: 0, quote: '' }],
+    [{ line: -2, quote: '  ' }],
+    [{ line: 1.5, quote: 7 }],
+    [{ line: '3', quote: 'x'.repeat(201) }],
+    [{ line: 99999, quote: ['x'] }],
+  ])('drops %j without losing the hint', (extra) => {
+    expect(normalise({ ...base, ...extra })).toEqual(base);
+  });
+
+  it('survives the code-mode filter', async () => {
+    const reply = { ...base, line: 3, quote: 'each element', code: 'x' };
+    const res = await handler({ hint: async () => reply, chat: noChat })(post(body));
+    expect(await res.json()).toEqual({ ...base, line: 3, quote: 'each element' });
+  });
+});
+
 describe('OpenAI provider', () => {
   it('calls OpenAI with the key in a header, never in the body', async () => {
     const fetchFn = vi.fn(async () => openAiOkBody());
@@ -702,9 +742,9 @@ describe('code mode', () => {
       await p.hint(reqAt({ allowCode: true }));
       const [off, on] = bodies.map((b) => b.response_format.json_schema.schema) as [Schema, Schema];
       expect(off.properties).not.toHaveProperty('code');
-      expect(off.required).toEqual(['hint', 'steps']);
+      expect(off.required).toEqual(['hint', 'steps', 'line', 'quote']);
       expect(on.properties.code).toEqual({ type: ['string', 'null'] });
-      expect(on.required).toEqual(['hint', 'steps', 'code']);
+      expect(on.required).toEqual(['hint', 'steps', 'line', 'quote', 'code']);
       expect(on.additionalProperties).toBe(false);
     });
   });

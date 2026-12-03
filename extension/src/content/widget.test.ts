@@ -125,10 +125,8 @@ describe('opted-in site', () => {
     await w.deliver([]);
     expect(root.querySelector('img')).toBeNull();
     const steps = [...root.querySelectorAll('ol.steps li')].map((li) => li.textContent);
-    expect(steps).toEqual(HINT.steps);
-    const box = root.querySelector<HTMLInputElement>('ol.steps input')!;
-    box.click();
-    expect(box.closest('li')?.classList.contains('done')).toBe(true);
+    expect(steps).toEqual(HINT.steps.slice(0, 2)); // a nudge stays short
+    expect(root.querySelector('[data-testid="source"]')?.textContent).toBe('AI hint');
   });
 
   describe('code in a reply (code mode)', () => {
@@ -213,9 +211,7 @@ describe('opted-in site', () => {
 
   it.each([
     ['Got it', 'helpful'],
-    ['Too early', 'notNow'],
     ['Not helpful', 'notHelpful'],
-    ['Snooze 30 min', 'snooze'],
   ])('%s records %s and closes', async (label, action) => {
     const { w, onFeedback } = setup();
     await w.deliver([]);
@@ -226,6 +222,7 @@ describe('opted-in site', () => {
 
   it.each([
     ['rate_limited', 'Too many requests', true],
+    ['daily_limit', 'Out of hints for today', false],
     ['network', "Couldn't reach the helper", true],
     ['not_configured', 'Helper is not connected', false],
     ['no_consent', 'Hints are off for this site', false],
@@ -658,5 +655,203 @@ describe('chat', () => {
     // The widget source is the single place that renders chat; keep it free of HTML sinks.
     const src = readFileSync(join(__dirname, 'widget.ts'), 'utf8');
     expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
+  });
+});
+
+describe('side button', () => {
+  const launcher = () => root.querySelector<HTMLButtonElement>('.launcher')!;
+
+  it('is hidden until switched on, has a label, and asks for help when clicked', () => {
+    const onAsk = vi.fn();
+    const w = createWidget(root, {
+      onAsk,
+      onFeedback: vi.fn(),
+      getPreview: () => ({ text: '', truncated: false, redactions: 0 }),
+      request: vi.fn(),
+      allow: vi.fn(),
+      chat: vi.fn(),
+    });
+    expect(launcher().hidden).toBe(true);
+    w.setLauncher(true);
+    expect(launcher().hidden).toBe(false);
+    expect(launcher().getAttribute('aria-label')).toBe('Ask Clippy');
+    launcher().click();
+    expect(onAsk).toHaveBeenCalledOnce();
+    w.setLauncher(false);
+    expect(launcher().hidden).toBe(true);
+  });
+
+  it('steps aside while a card is open and comes back after', () => {
+    const { w } = setup();
+    w.setLauncher(true);
+    w.offer(OFFER);
+    expect(launcher().hidden).toBe(true);
+    w.close();
+    expect(launcher().hidden).toBe(false);
+  });
+
+  it('shows a loading card when the user asked, and stays quiet when it was automatic', async () => {
+    const { w } = setup();
+    const asked = w.deliver(['You asked'], true);
+    expect(title()).toMatch(/Getting the nudge/);
+    await asked;
+    w.close();
+    const auto = w.deliver(['stuck']);
+    expect(root.querySelector('.card')).toBeNull();
+    await auto;
+  });
+});
+
+describe('asking first', () => {
+  it('shows only the question, sends nothing, and takes no focus from the editor', () => {
+    const { w, request, onFeedback } = setup();
+    const editor = document.createElement('textarea');
+    document.body.append(editor);
+    editor.focus();
+    const yes = vi.fn();
+    w.ask(['a line in the code has a syntax error'], yes);
+    expect(title()).toBe('Stuck? Want a hint?');
+    expect(root.textContent).toContain('a line in the code has a syntax error');
+    expect(root.querySelector('[data-testid="hint"]')).toBeNull();
+    expect(document.activeElement).toBe(editor);
+    expect([w.isOpen(), w.isAsking()]).toEqual([true, true]);
+    expect(yes).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(onFeedback).not.toHaveBeenCalled();
+    editor.remove();
+  });
+
+  it('goes on only after a yes', () => {
+    const { w } = setup();
+    const yes = vi.fn();
+    w.ask([], yes);
+    button('Yes, a small hint').click();
+    expect(yes).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['Not now', 'notNow'],
+    ['Snooze', 'snooze'],
+  ])('%s closes it without a hint', (label, action) => {
+    const { w, onFeedback, request } = setup();
+    const yes = vi.fn();
+    w.ask([], yes);
+    button(label).click();
+    expect(onFeedback).toHaveBeenCalledWith(action);
+    expect([w.isOpen(), w.isAsking()]).toEqual([false, false]);
+    expect(yes).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('is no longer asking once a hint is up', async () => {
+    const { w } = setup();
+    w.ask([], () => undefined);
+    await w.deliver([], true);
+    expect(w.isAsking()).toBe(false);
+  });
+});
+
+describe('lighting up the page', () => {
+  const make = (hint: object) => {
+    const spot = vi.fn();
+    const w = createWidget(root, {
+      spot,
+      onFeedback: vi.fn(),
+      getPreview: () => ({ text: CTX, code: CODE, truncated: false, redactions: 0 }),
+      request: async () => ({ ok: true as const, hint: { ...HINT, ...hint } }),
+      allow: async () => true,
+      chat: vi.fn(),
+    });
+    return { w, spot };
+  };
+
+  it('happens only after a hint is shown, and clears when it closes', async () => {
+    const { w, spot } = make({ line: 4, quote: 'each element once' });
+    w.ask(['3 failed runs'], () => undefined);
+    expect(spot.mock.calls.flat().filter(Boolean)).toEqual([]);
+    await w.deliver([], true);
+    expect(spot).toHaveBeenLastCalledWith({ line: 4, quote: 'each element once' });
+    button('Got it').click();
+    expect(spot).toHaveBeenLastCalledWith(null);
+  });
+
+  it('falls back to the line the hint names', async () => {
+    const { w, spot } = make({ hint: 'Line 7: this never changes.' });
+    await w.deliver([], true);
+    expect(spot).toHaveBeenLastCalledWith({ line: 7 });
+  });
+});
+
+describe('ready-made tip', () => {
+  const TIP = {
+    hint: "Line 3 doesn't look like code yet.",
+    steps: ['Work the example by hand.', 'Write it as a sentence.'],
+    fix: 'Line 3 needs a ":" at the end.',
+    next: { level: 1 as const, label: 'Get a hint' },
+  };
+  const make = (consent: WidgetHandlers['consent']) => {
+    const request = vi.fn(async () => ({ ok: true as const, hint: HINT }));
+    const allow = vi.fn(async () => true);
+    const w = createWidget(root, {
+      onFeedback: vi.fn(),
+      consent,
+      getPreview: () => ({ text: CTX, code: CODE, truncated: false, redactions: 0 }),
+      request,
+      allow,
+      chat: vi.fn(),
+    });
+    return { w, request, allow };
+  };
+
+  it('shows at once and sends nothing', async () => {
+    const { w, request } = make(() => null);
+    w.tip(TIP, ["the code doesn't look like a solution yet"]);
+    await flush();
+    expect(root.textContent).toContain(TIP.hint);
+    expect(root.textContent).not.toContain(TIP.fix);
+    expect(root.textContent).toContain('Nothing was sent');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('shows the fix only on click, then offers a real hint', async () => {
+    const { w, request } = make(() => null);
+    w.tip(TIP, []);
+    button('Show the fix').click();
+    expect(root.querySelector('[data-testid="hint"]')?.textContent).toBe(TIP.fix);
+    expect(button('Show the fix')).toBeUndefined();
+    expect(request).not.toHaveBeenCalled();
+    button('Get a hint').click();
+    await flush();
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 1, previous: [TIP.hint, TIP.fix] }),
+    );
+  });
+
+  it('asks for a real hint only on click, at the tip level, without repeating the tip', async () => {
+    const { w, request } = make(() => null);
+    w.tip(TIP, []);
+    button('Get a hint').click();
+    await flush();
+    expect(request).toHaveBeenCalledWith({
+      level: 1,
+      contextText: CTX,
+      code: CODE,
+      previous: [TIP.hint],
+    });
+  });
+
+  it('on a new site, "more" asks for consent first and then goes to the same level', async () => {
+    const { w, request, allow } = make(() => ({ host: 'leetcode.com', sends: ['Your code'] }));
+    w.tip(TIP, []);
+    button('Get a hint').click();
+    await flush();
+    expect(title()).toBe('Stuck? Clippy can jump in');
+    expect(request).not.toHaveBeenCalled();
+    button('Turn on and show hint').click();
+    await flush();
+    expect(allow).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 1, previous: [TIP.hint] }),
+    );
   });
 });

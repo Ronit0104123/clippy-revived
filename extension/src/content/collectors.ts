@@ -1,16 +1,38 @@
 import type { PageType } from '../shared/messages';
 import type { Signal } from '../core/signals';
-import { RUN_FAILURE_RE } from '../core/extract';
+import { createCodeTracker } from '../core/code-health';
+import { readEditor, RUN_FAILURE_RE } from '../core/extract';
+import { ACTIVE_WINDOW_MS } from '../core/leetcode';
+import { parserFor } from './parsers';
 import { EDITOR_SELECTOR } from './probes';
 
 // Thin, dumb collectors: turn raw DOM events into Signals. All judgement lives in the
 // detector. They read behaviour (keys pressed, scroll position, video time) and a few
-// short status strings — never page content — and nothing here leaves the tab.
+// short status strings. On coding pages they also look at the code in the editor, only to judge
+// whether it is off track. Nothing here is stored or leaves the tab.
 
-export type Collectors = { tick(now: number): void; stop(): void; lastActivity(): number };
+export type Collectors = {
+  tick(now: number): void;
+  stop(): void;
+  lastActivity(): number;
+  /** What is wrong with the code right now, if anything (coding pages). */
+  codeFinding(): ReturnType<ReturnType<typeof createCodeTracker>['finding']>;
+};
 type Emit = (s: Signal) => void;
 
 const PASS_RE = /^(Accepted)\b/;
+const CODE_CHECK_MS = 2_000;
+
+/** Which button was pressed: LeetCode's test ids first, then the button's own text. */
+function runAction(target: EventTarget | null): 'run' | 'submit' | null {
+  const b = target instanceof Element ? target.closest('button, [role="button"]') : null;
+  if (!b) return null;
+  const id = b.getAttribute('data-e2e-locator') ?? '';
+  if (/submit/.test(id)) return 'submit';
+  if (/run/.test(id)) return 'run';
+  const text = b.textContent?.trim().toLowerCase();
+  return text === 'submit' || text === 'run' ? text : null;
+}
 
 export function startCollectors(pageType: PageType, emit: Emit): Collectors {
   const cleanups: Array<() => void> = [];
@@ -33,8 +55,18 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
   // ---- editor keystrokes + reverts (coding) ----
   let edits = 0;
   let lastRevert = 0;
+  let lastEdit = 0;
+  let lastCheck = 0;
+  let lastAction: 'run' | 'submit' | null = null;
+  const code = pageType === 'coding' ? createCodeTracker() : null;
   if (pageType === 'coding') {
+    listen(document, 'click', (e) => {
+      lastAction = runAction(e.target) ?? lastAction;
+    });
     listen(document, 'keydown', (e) => {
+      // LeetCode shortcuts: Ctrl/Cmd+Enter submits, Ctrl/Cmd+' runs the samples.
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') lastAction = 'submit';
+      if ((e.metaKey || e.ctrlKey) && e.key === "'") lastAction = 'run';
       const inEditor = e.target instanceof Element && e.target.closest(EDITOR_SELECTOR);
       if (!inEditor) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
@@ -42,6 +74,7 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
         lastRevert = Date.now();
       } else if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter') {
         edits++;
+        lastEdit = Date.now();
       }
     });
 
@@ -54,7 +87,8 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
           if (!text || text.length > 80 || Date.now() - lastResult < 1200) continue;
           const fail = RUN_FAILURE_RE.exec(text);
           if (fail) emit({ kind: 'failedRun', error: fail[1] });
-          else if (PASS_RE.test(text)) emit({ kind: 'progress' });
+          else if (PASS_RE.test(text))
+            emit({ kind: 'progress', submitted: lastAction === 'submit' });
           else continue;
           lastResult = Date.now();
         }
@@ -112,12 +146,23 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
       if (edits) emit({ kind: 'edit', count: edits });
       edits = 0;
       sections?.tick(now);
+      if (code && now - lastCheck >= CODE_CHECK_MS) {
+        lastCheck = now;
+        const editor = readEditor(document);
+        const active =
+          document.visibilityState === 'visible' && now - lastActivity <= ACTIVE_WINDOW_MS;
+        if (editor)
+          code
+            .update({ ...editor, parser: parserFor(editor.language), now, lastEdit, active })
+            .forEach(emit);
+      }
       attachVideo();
     },
     stop() {
       cleanups.forEach((f) => f());
     },
     lastActivity: () => lastActivity,
+    codeFinding: () => code?.finding() ?? null,
   };
 }
 

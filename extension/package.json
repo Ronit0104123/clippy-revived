@@ -14,6 +14,16 @@
     "pages": "python3 -m http.server 5180 -d test-pages"
   },
   "dependencies": {
+    "@lezer/common": "^1.5.7",
+    "@lezer/cpp": "^1.1.6",
+    "@lezer/go": "^1.0.1",
+    "@lezer/java": "^1.2.1",
+    "@lezer/javascript": "^1.5.7",
+    "@lezer/lr": "^1.4.13",
+    "@lezer/php": "^1.0.6",
+    "@lezer/python": "^1.1.20",
+    "@lezer/rust": "^1.0.3",
+    "lezer-elixir": "^1.1.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {

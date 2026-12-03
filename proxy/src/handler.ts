@@ -5,6 +5,7 @@ import {
   withoutDisallowedChatCode,
   withoutDisallowedCode,
 } from './schema';
+import type { DailyLimiter } from './daily';
 import type { Limiter } from './ratelimit';
 
 // Page text 4k + code 6k + run result 1.5k + hints, with JSON escaping and non-ASCII headroom.
@@ -27,11 +28,12 @@ export type Deps = {
   limiter: Limiter;
   /** Per-IP limiter for /chat: a conversation sends more often than hints do. Defaults to `limiter`. */
   chatLimiter?: Limiter;
-  /**
-   * Extension IDs allowed to call /hint. Empty = any chrome-extension:// origin
-   * (local dev). Set ALLOWED_EXTENSION_IDS in production.
-   */
+  /** Daily cap on paid calls. Required once deployed. */
+  daily?: DailyLimiter;
+  /** Extension IDs allowed to call /hint and /chat. Empty = refuse everyone, except in local dev. */
   allowedExtensionIds: string[];
+  /** `wrangler dev` on this machine: any extension may call, and the daily cap is optional. */
+  local: boolean;
   /** One structured line per request. Never receives page text or model output. */
   log?: (entry: LogEntry) => void;
   requestId?: () => string;
@@ -48,15 +50,15 @@ export type LogEntry = {
   route?: 'chat';
 };
 
-function originAllowed(origin: string | null, ids: string[]): boolean {
+function originAllowed(origin: string | null, ids: string[], local: boolean): boolean {
   if (!origin?.startsWith('chrome-extension://')) return false;
-  if (ids.length === 0) return true;
+  if (ids.length === 0) return local;
   return ids.includes(origin.slice('chrome-extension://'.length));
 }
 
-function corsHeaders(origin: string | null, ids: string[]): Record<string, string> {
+function corsHeaders(origin: string | null, allowed: boolean): Record<string, string> {
   return {
-    'access-control-allow-origin': originAllowed(origin, ids) ? (origin as string) : 'null',
+    'access-control-allow-origin': allowed ? (origin as string) : 'null',
     'access-control-allow-methods': 'POST, GET, OPTIONS',
     'access-control-allow-headers': 'content-type',
     'access-control-max-age': '600',
@@ -70,6 +72,11 @@ export function createHandler(deps: Deps) {
     const started = deps.now();
     const id = makeId();
     const origin = req.headers.get('origin');
+    const allowed = originAllowed(origin, deps.allowedExtensionIds, deps.local);
+    // Deployed without a list of callers or a spending cap: stay shut instead of open to all.
+    const ready =
+      deps.provider !== null &&
+      (deps.local || (deps.allowedExtensionIds.length > 0 && deps.daily !== undefined));
     const meta: Partial<LogEntry> = {};
     const json = (status: number, body: unknown) => {
       if (status !== 204 && new URL(req.url).pathname in ROUTES) {
@@ -88,7 +95,7 @@ export function createHandler(deps: Deps) {
           'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
           'x-request-id': id,
-          ...corsHeaders(origin, deps.allowedExtensionIds),
+          ...corsHeaders(origin, allowed),
         },
       });
     };
@@ -97,27 +104,26 @@ export function createHandler(deps: Deps) {
     if (req.method === 'OPTIONS')
       return new Response(null, {
         status: 204,
-        headers: corsHeaders(origin, deps.allowedExtensionIds),
+        headers: corsHeaders(origin, allowed),
       });
     if (req.method === 'GET' && url.pathname === '/health')
       return json(200, {
         ok: true,
-        configured: deps.provider !== null,
+        configured: ready,
         ...(deps.providerName ? { provider: deps.providerName } : {}),
       });
     const route = req.method === 'POST' ? ROUTES[url.pathname as keyof typeof ROUTES] : undefined;
     if (!route) return json(404, { error: 'not_found' });
 
-    // Not a security boundary on its own (origins can be forged outside a browser),
-    // but it stops other sites and extensions from using the service from a browser.
-    if (deps.allowedExtensionIds.length && !originAllowed(origin, deps.allowedExtensionIds))
-      return json(403, { error: 'forbidden' });
+    // Stops other sites and extensions. A script outside a browser can still forge an origin,
+    // which is why the per-minute limit and the daily cap below apply to every caller.
+    if (!allowed) return json(403, { error: 'forbidden' });
 
     const ip = req.headers.get('cf-connecting-ip') ?? 'local';
     const limiter = route.name === 'chat' ? (deps.chatLimiter ?? deps.limiter) : deps.limiter;
     if (!(await limiter(ip, deps.now()))) return json(429, { error: 'rate_limited' });
     const provider = deps.provider;
-    if (!provider) return json(503, { error: 'not_configured' });
+    if (!provider || !ready) return json(503, { error: 'not_configured' });
 
     if (!(req.headers.get('content-type') ?? '').includes('application/json'))
       return json(415, { error: 'unsupported_media_type' });
@@ -134,6 +140,8 @@ export function createHandler(deps: Deps) {
 
     // Validate, then ask the model. Upstream detail and page text are never echoed back.
     const answer = async (call: () => Promise<unknown>) => {
+      // Counted only for valid requests, and before the paid call.
+      if (deps.daily && !(await deps.daily(ip))) return json(429, { error: 'daily_limit' });
       try {
         return json(200, await call());
       } catch (e) {

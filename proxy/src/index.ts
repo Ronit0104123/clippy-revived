@@ -1,3 +1,4 @@
+import { bindingDailyLimiter, readLimits, type CounterBinding } from './daily';
 import { createHandler, type LogEntry } from './handler';
 import { selectProvider } from './provider';
 import { bindingLimiter, createRateLimiter, type RateLimitBinding } from './ratelimit';
@@ -15,6 +16,11 @@ export interface Env {
   MODEL?: string;
   /** Comma-separated Chrome extension IDs allowed to call /hint and /chat. */
   ALLOWED_EXTENSION_IDS?: string;
+  /** Durable Object that counts paid calls per day (wrangler.toml). */
+  DAILY_COUNTER?: CounterBinding;
+  /** Most paid calls per UTC day, in total and for one network. */
+  DAILY_LIMIT?: string;
+  DAILY_LIMIT_PER_IP?: string;
   /** Workers Rate Limiting binding (wrangler.toml). Absent in local dev. */
   RATE_LIMITER?: RateLimitBinding;
   /** Separate, higher bucket for /chat. Absent in local dev. */
@@ -23,7 +29,10 @@ export interface Env {
 
 const fallbackLimiter = createRateLimiter(10, 60_000);
 const fallbackChatLimiter = createRateLimiter(30, 60_000);
+const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 const log = (e: LogEntry) => console.log(JSON.stringify(e));
+
+export { DailyCounter } from './daily';
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -37,6 +46,14 @@ export default {
       chatLimiter: env.CHAT_RATE_LIMITER
         ? bindingLimiter(env.CHAT_RATE_LIMITER)
         : fallbackChatLimiter,
+      daily: env.DAILY_COUNTER
+        ? bindingDailyLimiter(
+            env.DAILY_COUNTER,
+            readLimits(env.DAILY_LIMIT, env.DAILY_LIMIT_PER_IP),
+          )
+        : undefined,
+      // Cloudflare routes by hostname, so a deployed worker never sees these names.
+      local: LOCAL.has(new URL(req.url).hostname),
       allowedExtensionIds: (env.ALLOWED_EXTENSION_IDS ?? '')
         .split(',')
         .map((s) => s.trim())

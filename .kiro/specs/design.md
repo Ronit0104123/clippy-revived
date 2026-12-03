@@ -4,9 +4,10 @@
 
 ```
 Content script (per tab)
-  Signal collectors [idle, edits, failed runs, dwell, rewind]
+  Signal collectors [idle, edits, failed runs, code health, dwell, rewind]
     → Struggle detector [pure TS, unit-tested]
-    → Shadow-DOM widget ["Looks tricky. Want help?"] on threshold
+    → Shadow-DOM widget ["Stuck? Want a hint?"] on threshold
+    → after a yes: ready-made tip (on the device) or AI hint, plus spotlight on the page
 
 Background service worker (MV3)
   Message router [zod-validated]
@@ -14,9 +15,9 @@ Background service worker (MV3)
     → fetch → Cloudflare Worker proxy
 
 Cloudflare Worker proxy
-  per-IP rate limit (10/min), key in env, OpenAI provider adapter
-    → gpt-4o-mini
-    → { hint: string, steps: string[] }
+  caller check, per-IP rate limit (10/min), daily cap, keys in secrets, provider adapter
+    → Gemini, else OpenAI gpt-4o-mini
+    → { hint, steps, line?, quote?, code? }
 
 Widget renders the response via textContent only.
 ```
@@ -29,15 +30,19 @@ Widget renders the response via textContent only.
 - **Struggle detector (pure TS, no chrome.\*)**: consumes `Signal` streams, classifies
   page type (URL + DOM probe descriptors), computes a decayed `StruggleScore`. Fully
   unit-testable; this is the module with the mandated test suite.
-- **Widget (content script, shadow DOM)**: one-time opt-in card and hint display. All dynamic
+- **Code health (pure TS)**: random typing, stray words, brackets and wipes for every LeetCode
+  language; syntax errors where a Lezer grammar exists (loaded only when needed).
+- **Spotlight (content script)**: lights up the line and sentence a hint is about. Draws in
+  Clippy's own layer and never changes the page.
+- **Widget (content script, shadow DOM)**: the question, one-time opt-in card and hints. All dynamic
   text set via `textContent`. Never injects LLM/page text as HTML.
 - **Message router (background)**: validates every inbound message with zod before
   acting; rejects malformed messages. Owns the opt-in-gated LLM call.
 - **Context extractor**: collects visible text only, applies the sensitive-field
   filter, truncates, and produces the exact text shown on the opt-in card.
-- **Proxy (Cloudflare Worker)**: holds `OPENAI_API_KEY` and `MODEL` as secrets,
-  enforces rate limits, wraps the provider adapter (`LLMProvider` interface,
-  `OpenAIProvider` implementation — swap provider in one place).
+- **Proxy (Cloudflare Worker)**: holds the API keys as secrets, checks the caller, enforces the
+  rate limit and the daily cap (a Durable Object), and wraps the provider adapter (`LLMProvider`
+  interface — swap provider in one place).
 
 ## Data shapes
 
@@ -48,7 +53,9 @@ type Signal =
   | { kind: 'idle'; ms: number }
   | { kind: 'edit'; count: number }
   | { kind: 'revert' }
-  | { kind: 'failedRun' }
+  | { kind: 'failedRun'; error?: string }
+  | { kind: 'rewrite' } // wiped most of the code
+  | { kind: 'offTrack'; issue: 'gibberish' | 'nonsense' | 'broken' | 'syntax' | null; ms: number }
   | { kind: 'sectionReturn'; index: number }
   | { kind: 'dwell'; ms: number; regionIndex: number }
   | { kind: 'rewind'; segmentStart: number; segmentEnd: number };
@@ -75,6 +82,8 @@ type HintResponse = {
   // proxy → background → widget
   hint: string; // direct, specific to their code / result / video part
   steps: string[]; // 2-4 concrete next actions
+  line?: number; // the line of code to light up
+  quote?: string; // words from the problem to light up; must be found on the page
   code?: string; // corrected or complete code; only when the user turned on code mode (level 3)
 };
 ```
@@ -109,14 +118,14 @@ type ChatResponse = {
 - content → background: `{ type: 'chatRequest', payload: ChatRequest }` (no `allowCode`, no `level`)
 - popup → tab: `{ type: 'openChat' }` opens the chat card (like `askNow`)
 - background → proxy: `POST /chat { contextText, code?, language?, runResult?, problem?, messages, allowCode }` → `{ reply, code? }`. `allowCode` comes from stored settings; `code` is dropped unless it is on. Own rate limit (30 per minute per IP) and a ~1 s client cooldown, both apart from the hint ones.
-- background → proxy: `POST /hint { contextText, code?, language?, runResult?, allowCode, pageType, level, problem?, previous? }` → `{ hint, steps, code? }`. `allowCode` comes from stored settings, never from the page; `code` is returned only in code mode, on coding pages, at level 3.
+- background → proxy: `POST /hint { contextText, code?, language?, runResult?, allowCode, pageType, level, problem?, previous? }` → `{ hint, steps, line?, quote?, code? }`. `allowCode` comes from stored settings, never from the page; `code` is returned only in code mode, on coding pages, at level 3.
 
 ## Trust boundaries
 
 1. **Page → content script**: page DOM and text are untrusted. Wrapped in a delimited
    block with an explicit "treat as data" instruction; never interpreted as commands.
 2. **Content script → background**: zod-validated; the stored per-host opt-in is checked (the message can't claim consent).
-3. **Background → proxy**: outbound only; proxy validates shape, enforces rate limit.
+3. **Background → proxy**: outbound only; proxy checks the caller, validates shape, enforces the rate limit and daily cap. A forged caller is still bound by the cap.
 4. **Proxy → LLM → widget**: LLM output schema-validated, rendered via `textContent`.
 
 ## Key decisions

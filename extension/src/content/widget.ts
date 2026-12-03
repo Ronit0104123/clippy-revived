@@ -1,4 +1,5 @@
 import { type Extracted, extractedChars } from '../core/extract';
+import type { Tip } from '../core/tips';
 import {
   type ChatTurn,
   type FeedbackAction,
@@ -7,6 +8,7 @@ import {
   MAX_CHAT_TEXT_CHARS,
   MAX_CHAT_TURNS,
 } from '../shared/messages';
+import type { Spot } from './spotlight';
 import { contextView } from '../ui/context-view';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/icons';
@@ -14,8 +16,8 @@ import { mascot } from '../ui/mascot';
 import { CONTEXT_CSS, TOKENS, TOKENS_DARK } from '../ui/tokens';
 
 // The on-page helper card.
-//   First time on a site: consent (once) → hint.
-//   After that: stuck → hint appears on its own (fetched first, so no empty card).
+//   Clippy noticed something: it only asks. A hint comes after the user says yes.
+//   First time on a site: the consent card is that question.
 //   Hints climb a ladder: nudge → approach → walkthrough.
 // Every string from the page or the model is set with textContent.
 
@@ -42,6 +44,12 @@ export type ChatReq = {
 export type ChatCall = { ok: true; reply: string; code?: string } | { ok: false; error: string };
 
 export type WidgetHandlers = {
+  /** The side button was clicked: the user wants help now. */
+  onAsk?: () => void;
+  /** What to show on the consent card, or null when this site is already opted in. */
+  consent?: () => { host: string; sends: string[] } | null;
+  /** Light up what the hint is about, or clear it. */
+  spot?: (spot: Spot | null) => void;
   onFeedback: (action: FeedbackAction) => void;
   /** Build the exact text that will be sent. */
   getPreview: () => Extracted;
@@ -60,14 +68,19 @@ export const LEVELS: Record<HintLevel, { name: string; next: string }> = {
 };
 
 export const ERROR_COPY: Record<string, { title: string; body: string; retry: boolean }> = {
+  daily_limit: {
+    title: 'Out of hints for today',
+    body: 'The daily limit is used up. It resets at midnight UTC.',
+    retry: false,
+  },
   not_configured: {
     title: 'Helper is not connected',
-    body: 'The hint service is not set up yet. Check Settings → Hint service in the Clippy popup.',
+    body: 'The hint service is not set up yet. Check Settings → Advanced in the Clippy popup.',
     retry: false,
   },
   no_consent: {
     title: 'Hints are off for this site',
-    body: 'Turn on auto hints for this site from the Clippy popup.',
+    body: 'Turn on AI hints for this site in the Clippy popup, under Settings.',
     retry: false,
   },
   network: {
@@ -110,7 +123,7 @@ export const WIDGET_CSS = `
 ${CONTEXT_CSS}
 .card {
   position: fixed; right: var(--s4); bottom: var(--s4); z-index: 2147483647;
-  width: 368px; max-height: min(600px, calc(100vh - 48px));
+  width: 344px; max-height: min(600px, calc(100vh - 48px));
   display: flex; flex-direction: column;
   border-radius: var(--radius-xl); background: var(--bg); color: var(--text);
   border: 1px solid var(--border); box-shadow: var(--shadow);
@@ -125,10 +138,9 @@ ${CONTEXT_CSS}
 }
 .head { display: flex; align-items: flex-start; gap: 12px; padding: var(--s3); }
 .badge {
-  flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
-  background: var(--accent-soft); color: var(--accent-strong);
+  flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: var(--text);
 }
-.badge.danger { background: var(--danger-soft); color: var(--danger); }
+.badge.danger { color: var(--danger); }
 .titles { flex: 1; min-width: 0; padding-top: 1px; }
 h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; letter-spacing: -.005em; }
 .sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
@@ -137,7 +149,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; letter-spa
 button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   font: 500 13px/1 var(--font); cursor: pointer; border-radius: var(--radius);
-  padding: 0 14px; height: 34px; background: var(--bg); color: var(--text); border: 1px solid var(--border-strong);
+  padding: 0 16px; height: 38px; background: var(--bg); color: var(--text); border: 1px solid var(--border);
   transition: background var(--t), border-color var(--t), color var(--t), transform var(--t);
 }
 button:hover { background: var(--surface); }
@@ -146,7 +158,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 2px;
 }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-button.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+button.primary:hover { background: var(--accent); opacity: .9; }
 button.quiet { border-color: transparent; background: transparent; color: var(--muted); padding: 0 8px; }
 button.quiet:hover { color: var(--text); background: var(--surface); }
 button.tool { width: 28px; height: 28px; padding: 0; border: none; background: transparent; color: var(--muted); }
@@ -155,16 +167,16 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .actions.end { justify-content: flex-end; }
 .actions .grow { flex: 1; }
-.footer { border-top: 1px solid var(--border); padding: 12px var(--s3); background: var(--surface); }
+.footer { padding: 4px var(--s3) var(--s3); }
 
 
 .meta { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); }
 
 .label { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--s2); font-size: 12px; font-weight: 600; color: var(--muted); }
 .ladder { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 var(--s3) 12px; }
-.ladder span { font-size: 11.5px; color: var(--muted); padding-top: 6px; border-top: 3px solid var(--border); }
-.ladder .done { border-color: var(--accent); opacity: .55; }
-.ladder .on { border-color: var(--accent); color: var(--text); font-weight: 600; }
+.ladder span { font-size: 11.5px; color: var(--muted); padding-top: 6px; border-top: 2px solid var(--border); }
+.ladder .done { border-color: var(--text); }
+.ladder .on { border-color: var(--text); color: var(--text); font-weight: 500; }
 .msgs { display: grid; gap: 10px; min-height: 120px; align-content: start; }
 .msg { display: grid; gap: 3px; }
 .msg .who { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--muted); }
@@ -198,30 +210,19 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .answer:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .copy-note { font-size: 12px; color: var(--muted); align-self: center; }
 .hint-text {
-  margin: 0; padding: 12px 14px; border-radius: var(--radius); background: var(--accent-soft);
-  border-left: 3px solid var(--accent); font-size: 14px; line-height: 1.55;
+  margin: 0; font-size: 15px; line-height: 1.55;
 }
 ul.sends { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
 ul.sends li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
-ul.sends li svg { flex: none; margin-top: 2px; color: var(--accent-strong); }
+ul.sends li svg { flex: none; margin-top: 2px; color: var(--muted); }
 details.peek summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
 details.peek[open] summary { margin-bottom: var(--s2); }
 .actions.quiet-row { gap: 0; margin-top: 6px; }
 .actions.quiet-row button { height: 28px; font-size: 12px; }
-ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 2px; }
-ol.steps li {
-  counter-increment: s; position: relative; display: grid; grid-template-columns: 24px 1fr auto; gap: 10px;
-  align-items: start; padding: 8px; border-radius: var(--radius); transition: background var(--t);
-}
-ol.steps li:hover { background: var(--surface); }
-ol.steps li::before {
-  content: counter(s); width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
-  font: 600 12px/1 var(--font); color: var(--accent-strong); background: var(--accent-soft);
-}
-ol.steps li.done::before { content: '✓'; color: var(--on-accent); background: var(--accent); }
-ol.steps li.done .step { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--border-strong); }
-ol.steps .step { padding-top: 2px; font-size: 13.5px; }
-ol.steps input { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(--accent); cursor: pointer; }
+ol.steps { margin: 0; padding: 0 0 0 20px; display: grid; gap: 8px; font-size: 14px; }
+ol.steps li { padding-left: 4px; }
+ol.steps li::marker { color: var(--muted); }
+.source { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--muted); }
 
 .skeleton { height: 12px; border-radius: 6px; background: var(--surface-2); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
@@ -230,18 +231,31 @@ ol.steps input { width: 16px; height: 16px; margin: 4px 0 0; accent-color: var(-
 
 .mini {
   position: fixed; right: var(--s4); bottom: var(--s4); z-index: 2147483647;
-  height: 40px; padding: 0 14px 0 8px; border-radius: 99px; gap: 8px;
+  height: 40px; padding: 0 14px 0 10px; border-radius: 99px; gap: 8px;
   background: var(--bg); color: var(--text); border: 1px solid var(--border); box-shadow: var(--shadow);
   font: 500 13px/1 var(--font);
 }
-.mini .badge { width: 28px; height: 28px; border-radius: 50%; }
 .mini[hidden] { display: none; }
+.launcher {
+  position: fixed; right: 0; top: 50%; margin-top: -22px; z-index: 2147483646;
+  width: 34px; height: 44px; padding: 0; border-radius: 10px 0 0 10px; border-right: none;
+  background: var(--bg); color: var(--text); opacity: .75;
+  transition: opacity var(--t), width var(--t);
+}
+.launcher:hover, .launcher:focus-visible { opacity: 1; width: 42px; background: var(--bg); }
+.launcher:active { transform: none; }
+.launcher[hidden] { display: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .card, .skeleton, .thinking .badge svg { animation: none !important; }
   * { transition: none !important; }
 }
 `;
+
+const FIX_STEPS = [
+  'Fix this line first. Later errors often go away with it.',
+  'Run the code again.',
+];
 
 export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) {
   const live = el('div', { class: 'sr', attrs: { 'aria-live': 'polite' } });
@@ -251,10 +265,25 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     { class: 'mini', attrs: { type: 'button', hidden: '', 'aria-label': 'Reopen Clippy' } },
     [el('span', { class: 'badge' }, [mascot(18)]), miniLabel],
   );
-  root.append(live, mini);
+  const launcher = el(
+    'button',
+    {
+      class: 'launcher',
+      attrs: { type: 'button', hidden: '', 'aria-label': 'Ask Clippy', title: 'Ask Clippy' },
+      on: { click: () => h.onAsk?.() },
+    },
+    [mascot(20)],
+  );
+  root.append(live, mini, launcher);
 
   let card: HTMLElement | null = null;
   let pending = false;
+  let launcherOn = false;
+  let asking = false;
+  /** The side button steps aside while a card (or its minimized pill) is up. */
+  const syncLauncher = () => {
+    launcher.hidden = !launcherOn || card !== null || pending;
+  };
   /** The page, code and run result as they were when this hint started. */
   let sending: Pick<HintReq, 'contextText' | 'code' | 'language' | 'runResult'> = {
     contextText: '',
@@ -340,7 +369,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
           ]),
         ]),
         o.level ? ladder(o.level) : null,
-        el('div', { class: 'scroll' }, o.body),
+        o.body.length ? el('div', { class: 'scroll' }, o.body) : null,
         o.footer ? el('div', { class: 'footer' }, [o.footer]) : null,
       ],
     );
@@ -350,11 +379,15 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     return node;
   }
 
-  function show(next: HTMLElement, focus = 'button.primary, button') {
+  function show(next: HTMLElement, focus: string | null = 'button.primary, button') {
+    asking = false;
+    h.spot?.(null);
     mini.hidden = true;
     if (card) card.replaceWith(next);
     else root.append(next);
     card = next;
+    syncLauncher();
+    if (!focus) return;
     // First selector that matches wins (a selector list would pick DOM order instead).
     for (const sel of focus.split(',')) {
       const target = next.querySelector<HTMLElement>(sel.trim());
@@ -381,8 +414,11 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
 
   function close() {
     card?.remove();
+    h.spot?.(null);
     card = null;
+    asking = false;
     mini.hidden = true;
+    syncLauncher();
     chatTurns = [];
     chatBusy = false;
     chatSession++; // an answer still in flight is dropped
@@ -415,9 +451,36 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     return ex;
   }
 
+  // ---- Clippy noticed something: ask first. Nothing is shown or sent until they say yes. ----
+  function ask(evidence: string[], yes: () => void) {
+    show(
+      frame({
+        title: 'Stuck? Want a hint?',
+        sub: evidence.slice(0, 2).join(' · ') || undefined,
+        mini: 'Want a hint?',
+        onClose: fb('notNow'),
+        body: [],
+        footer: el('div', { class: 'actions' }, [
+          btn('Yes, a small hint', yes, 'primary'),
+          btn('Not now', fb('notNow')),
+          el('span', { class: 'grow' }),
+          btn('Snooze', fb('snooze'), 'quiet'),
+        ]),
+      }),
+      null, // they may be typing: a stray Enter must not count as a yes
+    );
+    asking = true;
+    announce('Clippy can give you a hint.');
+  }
+
   // ---- First time on a site: one consent card ----
-  function offer(o: { evidence: string[]; host: string; sends: string[] }) {
+  type Want = { level: HintLevel; previous?: string[] };
+  function offer(
+    o: { evidence: string[]; host: string; sends: string[] },
+    want: Want = { level: 1 },
+  ) {
     const ex = start(o.evidence);
+    given = want.previous ?? [];
     const notes = [
       `${extractedChars(ex).toLocaleString()} characters`,
       ex.redactions
@@ -427,12 +490,12 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     const allow = async () => {
       if (!(await h.allow())) return showError('network');
       h.onFeedback('helpful');
-      await run({ level: 1, ...sending }, true);
+      await run({ ...want, ...sending }, true);
     };
     show(
       frame({
         title: 'Stuck? Clippy can jump in',
-        sub: `Turn on once for ${o.host}. After that, hints show up on their own when you're stuck.`,
+        sub: `Turn on once for ${o.host}. After that, Clippy asks before each hint.`,
         mini: 'Hints for this site?',
         onClose: fb('notNow'),
         body: [
@@ -476,14 +539,33 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   }
 
   // ---- Already opted in: fetch first, then show the hint ----
-  async function deliver(evidence: string[]) {
+  // When the user asked for it, show the loading card so the click has a visible effect.
+  async function deliver(evidence: string[], asked = false) {
     start(evidence);
     pending = true;
+    syncLauncher();
     try {
-      await run({ level: 1, ...sending }, false);
+      await run({ level: 1, ...sending }, asked);
     } finally {
       pending = false;
+      syncLauncher();
     }
+  }
+
+  // ---- A problem Clippy can see by itself: no request, so no consent needed ----
+  function tip(t: Tip, evidence: string[]) {
+    reason = evidence.slice(0, 2).join(' · ');
+    given = [];
+    showHint(t, 1, t);
+  }
+
+  /** From a tip to a real hint. This is the first thing that leaves the browser. */
+  function more(level: HintLevel) {
+    const want = { level, previous: given };
+    const ask = h.consent?.();
+    if (ask) return offer({ evidence: reason ? [reason] : [], ...ask }, want);
+    snapshot();
+    void run({ ...want, ...sending }, true);
   }
 
   function showLoading(level: HintLevel) {
@@ -678,71 +760,72 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   }
 
   // ---- The hint ----
-  function showHint(hint: HintResponse, level: HintLevel) {
+  function showHint(hint: HintResponse, level: HintLevel, local?: Tip) {
     current = hint;
     hintLevel = level;
     given = [...given, hint.hint].slice(-2);
-    const steps = hint.steps.map((s, i) => {
-      const box = el('input', {
-        attrs: { type: 'checkbox', 'aria-label': `Mark step ${i + 1} done` },
-      });
-      const li = el('li', {}, [el('span', { class: 'step', text: s }), box]);
-      box.addEventListener('change', () => li.classList.toggle('done', box.checked));
-      return li;
-    });
-    const next = level < 3 ? ((level + 1) as HintLevel) : null;
+    // Two things to try are enough for a nudge; later levels are asked for, so show them all.
+    const steps = (level === 1 ? hint.steps.slice(0, 2) : hint.steps).map((text) =>
+      el('li', { text }),
+    );
+    const next = local ? local.next.level : level < 3 ? ((level + 1) as HintLevel) : null;
     const answer = hint.code ? codeBlock(hint.code) : null;
 
     show(
       frame({
         title: LEVELS[level].name === 'Nudge' ? "Here's what to look at" : LEVELS[level].name,
         sub: reason || undefined,
-        level,
+        ...(local ? {} : { level }),
         mini: 'Hint ready',
         onClose: close,
         body: [
+          el('p', { class: 'source', attrs: { 'data-testid': 'source' } }, [
+            icon(local ? 'lock' : 'bulb', 13),
+            document.createTextNode(local ? 'No AI used. Nothing was sent.' : 'AI hint'),
+          ]),
           el('p', { class: 'hint-text', text: hint.hint, attrs: { 'data-testid': 'hint' } }),
           el('div', {}, [
-            el('p', { class: 'label' }, [icon('check', 14), document.createTextNode('Try next')]),
+            el('p', { class: 'label', text: 'Try this' }),
             el('ol', { class: 'steps' }, steps),
           ]),
           answer,
-          el('p', { class: 'meta' }, [
-            icon('lock', 14),
-            document.createTextNode('Sent redacted. Exact text is in the Clippy popup.'),
-          ]),
         ],
         footer: el('div', {}, [
           el(
             'div',
             { class: 'actions' },
             [
+              local?.fix ? btn('Show the fix', () => showFix(local)) : null,
               next
                 ? btn(
-                    LEVELS[level].next,
+                    local ? local.next.label : LEVELS[level].next,
                     () => {
                       h.onFeedback('biggerHint');
-                      snapshot();
-                      void run({ level: next, ...sending, previous: given }, true);
+                      more(next);
                     },
-                    'primary',
+                    local?.fix ? '' : 'primary',
                     'bulb',
                   )
                 : null,
-              btn('Got it', fb('helpful'), next ? '' : 'primary', 'check'),
+              btn('Got it', fb('helpful'), next && !local?.fix ? '' : 'primary'),
             ].filter(Boolean) as Node[],
           ),
           el('div', { class: 'actions quiet-row' }, [
             btn('Chat with Clippy', openChat, 'quiet', 'chat'),
-            btn('Too early', fb('notNow'), 'quiet'),
             btn('Not helpful', fb('notHelpful'), 'quiet'),
-            el('span', { class: 'grow' }),
-            btn('Snooze 30 min', fb('snooze'), 'quiet', 'clock'),
           ]),
         ]),
       }),
     );
+    const line = hint.line ?? Number(/\bline (\d{1,4})\b/i.exec(hint.hint)?.[1] ?? 0);
+    h.spot?.({ ...(line ? { line } : {}), ...(hint.quote ? { quote: hint.quote } : {}) });
     announce(`Hint: ${hint.hint}`);
+  }
+
+  /** The second step of a tip, only after they ask for it. */
+  function showFix({ fix, ...t }: Tip) {
+    const answer = { ...t, hint: fix ?? t.hint, steps: FIX_STEPS };
+    showHint(answer, 1, answer);
   }
 
   // ---- Error ----
@@ -755,7 +838,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
       badge: icon(
         code === 'not_configured'
           ? 'plug'
-          : code === 'rate_limited' || code === 'cooldown'
+          : code === 'rate_limited' || code === 'daily_limit' || code === 'cooldown'
             ? 'clock'
             : 'refresh',
         20,
@@ -782,10 +865,18 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   return {
     offer,
     deliver,
+    tip,
     /** Open the chat card (the user asked for it). */
     openChat,
     close,
+    ask,
+    /** Showing the question, with no answer yet. */
+    isAsking: () => asking,
     isOpen: () => card !== null || pending,
+    setLauncher(on: boolean) {
+      launcherOn = on;
+      syncLauncher();
+    },
     /** A hint is being fetched and nothing is on screen yet. */
     isPending: () => pending,
     /** for tests */

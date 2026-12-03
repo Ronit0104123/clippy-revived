@@ -4,6 +4,7 @@ import {
   MAX_RUN_RESULT_CHARS,
   type PageType,
 } from '../shared/messages';
+import type { CodeLine } from './code-health';
 import { redact } from './redact';
 
 // Builds the exact text that would be sent, after the user says yes.
@@ -74,7 +75,6 @@ export function defaultIsVisible(el: Element): boolean {
 
 // ---- the code editor ----
 
-type CodeLine = { n: number; text: string };
 type EditorRead = { lines: CodeLine[]; language: string | null };
 
 /** Language id the editor advertises (Monaco sets data-mode-id). Never guessed from the code. */
@@ -94,7 +94,7 @@ function readLanguage(editor: Element): string | null {
  * number. The gutter shows the real numbers; match each line to its gutter label by `top`.
  * If any line has no label, fall back to counting from 1.
  */
-function monacoLines(editor: Element, viewLines: HTMLElement[]): CodeLine[] {
+function numberedLines(editor: Element, viewLines: HTMLElement[]) {
   const top = (e: HTMLElement) => parseFloat(e.style.top || '0');
   const gutter = new Map<number, number>();
   for (const o of editor.querySelectorAll<HTMLElement>('.margin-view-overlays > div')) {
@@ -102,13 +102,27 @@ function monacoLines(editor: Element, viewLines: HTMLElement[]): CodeLine[] {
     if (Number.isFinite(n) && n > 0) gutter.set(top(o), n);
   }
   const sorted = [...viewLines].sort((a, b) => top(a) - top(b));
-  const text = (l: HTMLElement) => (l.textContent ?? '').replace(/\u00a0/g, ' ');
   const numbers = sorted.map((l) => gutter.get(top(l)));
   const labelled = numbers.every((n) => n !== undefined);
-  return sorted.map((l, i) => ({ n: labelled ? (numbers[i] as number) : i + 1, text: text(l) }));
+  return sorted.map((line, i) => ({ n: labelled ? (numbers[i] as number) : i + 1, line }));
 }
 
-function readEditor(doc: Document): EditorRead | null {
+const monacoLines = (editor: Element, viewLines: HTMLElement[]): CodeLine[] =>
+  numberedLines(editor, viewLines).map(({ n, line }) => ({
+    n,
+    text: (line.textContent ?? '').replace(/\u00a0/g, ' '),
+  }));
+
+/** The element that shows line `n` of the editor, if it is on screen. */
+export function findLineElement(doc: Document, n: number): HTMLElement | null {
+  const editor = doc.querySelector(EDITOR_SELECTOR);
+  if (!editor) return null;
+  const view = [...editor.querySelectorAll<HTMLElement>('.view-line')];
+  if (view.length) return numberedLines(editor, view).find((l) => l.n === n)?.line ?? null;
+  return editor.querySelectorAll<HTMLElement>('.cm-line, .CodeMirror-line')[n - 1] ?? null;
+}
+
+export function readEditor(doc: Document): EditorRead | null {
   const editor = doc.querySelector(EDITOR_SELECTOR);
   if (!editor) return null;
   const language = readLanguage(editor);

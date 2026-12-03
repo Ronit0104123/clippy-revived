@@ -1,5 +1,5 @@
 import type { PageType, StruggleScore } from '../shared/messages';
-import type { Signal } from './signals';
+import type { CodeIssue, Signal } from './signals';
 
 /**
  * Struggle detector — pure, deterministic, time injected via `now` (ms).
@@ -14,6 +14,8 @@ import type { Signal } from './signals';
  *  - idle beyond idle.awayMs counts as "away", not stuck
  *  - time budget (coding): quiet before time.minRatio of the budget unless runs keep
  *    failing; over time.overRatio of the budget is enough on its own
+ *  - wrong direction (coding): 3 failed runs, 2 rewrites, or code that has looked wrong for
+ *    a while skip the quiet period; the timer is for people who are getting somewhere
  *  - hold: must stay above threshold for holdMs before prompting
  *  - cooldown: at most one prompt per cooldownMs
  *  - scale: per-user threshold multiplier learned from yes/no feedback
@@ -49,6 +51,11 @@ export type DetectorConfig = {
   repeatedError: number;
   idle: LevelConfig;
   time: TimeConfig | null;
+  rewrite: number;
+  /** rewrites that count as going the wrong way */
+  manyRewrites: number;
+  /** how long the code must look wrong before asking, per issue (null = not used) */
+  offTrackMs: Record<CodeIssue, number> | null;
   dwell: LevelConfig;
   rewindToleranceS: number;
 };
@@ -70,6 +77,9 @@ const BASE: DetectorConfig = {
   repeatedError: 0,
   idle: OFF,
   time: null,
+  rewrite: 0,
+  manyRewrites: Infinity,
+  offTrackMs: null,
   dwell: OFF,
   rewindToleranceS: 30,
 };
@@ -82,6 +92,9 @@ export const CONFIGS: Record<PageType, DetectorConfig> = {
     failedRun: 1.5,
     revert: 0.5,
     repeatedError: 1,
+    rewrite: 2,
+    manyRewrites: 2,
+    offTrackMs: { gibberish: 8 * S, nonsense: 45 * S, broken: 45 * S, syntax: 30 * S },
     idle: { weightPerMin: 1, cap: 3, awayMs: 10 * MIN },
     time: { startRatio: 0.5, weight: 4, cap: 4, minRatio: 0.35, earlyFailures: 3, overRatio: 1.5 },
   },
@@ -95,6 +108,14 @@ export const CONFIGS: Record<PageType, DetectorConfig> = {
   },
 };
 
+const OFF_TRACK_TEXT: Record<CodeIssue, string> = {
+  gibberish: "the code doesn't look like a solution yet",
+  nonsense: "a line in the code doesn't do anything",
+  broken: "the brackets in the code don't match",
+  syntax: 'a line in the code has a syntax error',
+};
+
+const CLOCK_SLACK_MS = 1_000;
 const MAX_EVENTS = 400;
 const MAX_EVIDENCE = 20;
 
@@ -108,6 +129,8 @@ export type Evaluation = {
   kinds: number;
   minKinds: number;
   struggling: boolean;
+  /** the code has looked wrong long enough; that wait replaces the hold */
+  offTrack: boolean;
   holdLeftMs: number; // time left before a prompt may fire (0 = ready or not struggling)
   cooldownLeftMs: number;
 };
@@ -136,11 +159,14 @@ export function createDetector(
   let idle: Level | undefined;
   let dwell: Level | undefined;
   let task: Task | undefined;
+  let offTrack: { at: number; issue: CodeIssue; ms: number } | undefined;
   let scale = 1;
   let aboveSince: number | undefined;
   let lastPrompt: number | undefined;
 
-  const inWindow = (at: number, now: number) => now - at >= 0 && now - at <= config.windowMs;
+  // A signal is often stamped a moment after the tick's own `now`; that is not the future.
+  const inWindow = (at: number, now: number) =>
+    now - at >= -CLOCK_SLACK_MS && now - at <= config.windowMs;
 
   function push(signal: Signal, now: number): void {
     if (!ok(now)) return;
@@ -155,11 +181,17 @@ export function createDetector(
         if (ok(signal.ms) && signal.budgetMs > 0)
           task = { at: now, ms: signal.ms, budgetMs: signal.budgetMs };
         return;
+      case 'offTrack':
+        offTrack =
+          signal.issue && ok(signal.ms)
+            ? { at: now, issue: signal.issue, ms: signal.ms }
+            : undefined;
+        return;
       case 'edit':
         return; // activity only; collectors use it to reset idle
       case 'progress':
         events = [];
-        idle = dwell = undefined;
+        idle = dwell = offTrack = undefined;
         aboveSince = undefined;
         return;
       case 'rewind':
@@ -176,6 +208,8 @@ export function createDetector(
     parts: number[];
     failed: number;
     ratio: number | null;
+    rewrites: number;
+    off: boolean;
   } {
     const live = events.filter((e) => inWindow(e.at, now));
     const of = <K extends Signal['kind']>(k: K) =>
@@ -210,6 +244,16 @@ export function createDetector(
         reverts * config.revert,
         `${reverts} revert${reverts > 1 ? 's' : ''} in the last ${windowMin} min`,
       );
+
+    const rewrites = of('rewrite').length;
+    if (config.rewrite && rewrites)
+      add(rewrites * config.rewrite, `started over ${rewrites}× in the last ${windowMin} min`);
+
+    let off = false;
+    if (config.offTrackMs && offTrack && inWindow(offTrack.at, now)) {
+      off = offTrack.ms >= config.offTrackMs[offTrack.issue] * scale;
+      if (off) add(config.threshold * scale, OFF_TRACK_TEXT[offTrack.issue]);
+    }
 
     if (config.sectionReturn) {
       const counts = new Map<number, number>();
@@ -255,23 +299,30 @@ export function createDetector(
       parts,
       failed,
       ratio,
+      rewrites,
+      off,
     };
   }
 
   function evaluate(now: number): Evaluation {
-    const { score, parts, failed, ratio } = compute(now);
+    const { score, parts, failed, ratio, rewrites, off } = compute(now);
     const threshold = round(config.threshold * scale);
     const strongest = Math.max(0, ...parts);
+    const wrongWay =
+      !!config.time && (failed >= config.time.earlyFailures || rewrites >= config.manyRewrites);
     let struggling =
       score.score >= threshold &&
-      (parts.length >= config.minKinds || strongest >= threshold * config.strongSingle);
+      (wrongWay || parts.length >= config.minKinds || strongest >= threshold * config.strongSingle);
     if (config.time && ratio !== null) {
       // Give people room to think before interrupting; but well past budget, ask anyway.
-      if (ratio < config.time.minRatio && failed < config.time.earlyFailures) struggling = false;
+      if (ratio < config.time.minRatio && !wrongWay) struggling = false;
       if (ratio >= config.time.overRatio * scale) struggling = true;
     }
+    if (off) struggling = true; // clearly wrong code: no need to wait for the clock
     const holdLeftMs =
-      struggling && aboveSince !== undefined ? Math.max(0, config.holdMs - (now - aboveSince)) : 0;
+      struggling && !off && aboveSince !== undefined
+        ? Math.max(0, config.holdMs - (now - aboveSince))
+        : 0;
     const cooldownLeftMs =
       lastPrompt === undefined ? 0 : Math.max(0, config.cooldownMs - (now - lastPrompt));
     return {
@@ -280,6 +331,7 @@ export function createDetector(
       kinds: parts.length,
       minKinds: config.minKinds,
       struggling,
+      offTrack: off,
       holdLeftMs,
       cooldownLeftMs,
     };
@@ -292,7 +344,7 @@ export function createDetector(
       return false;
     }
     aboveSince ??= now;
-    return now - aboveSince >= config.holdMs && ev.cooldownLeftMs === 0;
+    return (ev.offTrack || now - aboveSince >= config.holdMs) && ev.cooldownLeftMs === 0;
   }
 
   return {
@@ -310,7 +362,7 @@ export function createDetector(
     },
     reset: () => {
       events = [];
-      idle = dwell = task = undefined;
+      idle = dwell = task = offTrack = undefined;
       aboveSince = lastPrompt = undefined;
     },
     size: () => events.length,
