@@ -387,3 +387,19 @@ describe('popup: site switch', () => {
     expect(q('[data-focus="snooze"]')).not.toBeNull();
   });
 });
+
+describe('popup: settings match the site', () => {
+  it.each([
+    ['https://www.youtube.com/', false],
+    ['https://www.youtube.com/watch?v=abc', false],
+    ['https://leetcode.com/problems/two-sum/', true],
+    ['https://github.com/', true],
+  ])('%s shows LeetCode settings: %s', async (url, shown) => {
+    const { api } = fake({ activeTab: async () => ({ id: 1, url }), tabState: async () => null });
+    await mountPopup(root, api).init();
+    q<HTMLButtonElement>('#tab-settings')!.click();
+    expect(q('#practice-interview') !== null).toBe(shown);
+    expect(q('#allow-code') !== null).toBe(shown);
+    expect(q('#sens-1')).not.toBeNull();
+  });
+});

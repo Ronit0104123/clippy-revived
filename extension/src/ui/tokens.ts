@@ -1,31 +1,30 @@
 // Design tokens shared by the popup and the on-page card.
-// One accent (teal), warm neutrals, 8px grid, 150ms transitions. Text pairs ≥ 4.5:1.
+// Plain neutrals, one accent (teal) for on/progress states only. Text pairs ≥ 4.5:1.
 
 export const TOKENS = `
-  --accent: #0f766e;          /* 5.5:1 on white */
+  --accent: #0f766e;
   --accent-strong: #115e59;
   --accent-soft: #e6f4f2;
   --on-accent: #ffffff;
   --bg: #ffffff;
-  --surface: #f7f7f5;
-  --surface-2: #efefec;
-  --border: #e3e3de;
-  --border-strong: #cfcfc8;
-  --text: #1c1c1a;
-  --muted: #5c5c57;           /* 6.6:1 on white */
+  --surface: #f6f6f6;
+  --surface-2: #efefef;
+  --raised: #ffffff;
+  --track: #8e8e8e;
+  --border: #e8e8e8;
+  --border-strong: #d4d4d4;
+  --text: #171717;
+  --muted: #636363;           /* 6:1 on white */
   --danger: #b42318;
   --danger-soft: #fdecea;
-  --warn: #8a5a00;
-  --warn-soft: #fdf3e1;
-  --focus: #0f766e;
-  --code-bg: #f4f4f1;
-  --shadow: 0 1px 2px rgba(16,16,14,.06), 0 8px 24px rgba(16,16,14,.12), 0 24px 48px rgba(16,16,14,.08);
-  --radius-sm: 6px;
+  --warn: #b45309;
+  --focus: #171717;
+  --code-bg: #f6f6f6;
+  --shadow: 0 8px 30px rgba(0,0,0,.10);
   --radius: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-xl: 14px;
   --s1: 4px; --s2: 8px; --s3: 16px; --s4: 24px;
-  --t: 150ms ease;
+  --t: 120ms ease;
   --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: light;
@@ -36,20 +35,21 @@ export const TOKENS_DARK = `
   --accent-strong: #5eead4;
   --accent-soft: #11302d;
   --on-accent: #062421;
-  --bg: #18191b;
-  --surface: #1f2023;
-  --surface-2: #26272b;
-  --border: #2f3135;
-  --border-strong: #3d3f44;
-  --text: #ececea;
-  --muted: #a6a6a0;           /* 7:1 on --bg */
+  --bg: #181818;
+  --surface: #212121;
+  --surface-2: #2a2a2a;
+  --raised: #3a3a3a;
+  --track: #6b6b6b;
+  --border: #2c2c2c;
+  --border-strong: #404040;
+  --text: #ececec;
+  --muted: #a3a3a3;           /* 7:1 on --bg */
   --danger: #f97066;
   --danger-soft: #3a1d1b;
-  --warn: #fdb022;
-  --warn-soft: #33270f;
-  --focus: #2dd4bf;
-  --code-bg: #141517;
-  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(0,0,0,.45);
+  --warn: #fbbf24;
+  --focus: #ececec;
+  --code-bg: #212121;
+  --shadow: 0 8px 30px rgba(0,0,0,.45);
   color-scheme: dark;
 `;
 
@@ -60,9 +60,9 @@ export const CONTEXT_CSS = `
 .ctx-head {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s2);
   padding: 6px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
-  font: 600 11px/1.4 var(--font); letter-spacing: .04em; text-transform: uppercase; color: var(--muted);
+  font: 500 12px/1.4 var(--font); color: var(--muted);
 }
-.ctx-head .count { font-weight: 500; text-transform: none; letter-spacing: 0; }
+.ctx-head .count { font-weight: 400; }
 .ctx-body {
   margin: 0; padding: var(--s2) 12px; max-height: 132px; overflow: auto;
   font: 13px/1.55 var(--font); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere;
