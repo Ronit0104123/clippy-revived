@@ -283,6 +283,28 @@ describe('detector: LeetCode time budget', () => {
   });
 });
 
+describe('a signal stamped just after the tick started', () => {
+  it('still counts, so being far past the budget leads to a prompt', () => {
+    const d = createDetector('coding');
+    let at: number | null = null;
+    for (let s = 1790; s <= 1830 && at === null; s++) {
+      const now = 1_000_000 + s * 1000;
+      const late = s % 3; // 0, 1 or 2 ms, as in a real browser
+      d.push({ kind: 'idle', ms: 3000 }, now + late);
+      d.push({ kind: 'timeOnTask', ms: s * 1000, budgetMs: 20 * 60_000 }, now + late);
+      if (d.shouldPrompt(now)) at = s;
+    }
+    expect(at).toBeGreaterThanOrEqual(1800);
+    expect(at).toBeLessThanOrEqual(1812);
+  });
+
+  it('ignores signals from a clock that is really ahead', () => {
+    const d = createDetector('coding');
+    d.push({ kind: 'timeOnTask', ms: 1_900_000, budgetMs: 1_200_000 }, 1_060_000);
+    expect(d.evaluate(1_000_000).struggling).toBe(false);
+  });
+});
+
 describe('detector: wrong direction', () => {
   const time = (ms: number) => ({ kind: 'timeOnTask' as const, ms, budgetMs: 35 * MIN });
 

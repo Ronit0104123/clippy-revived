@@ -115,6 +115,7 @@ const OFF_TRACK_TEXT: Record<CodeIssue, string> = {
   syntax: 'a line in the code has a syntax error',
 };
 
+const CLOCK_SLACK_MS = 1_000;
 const MAX_EVENTS = 400;
 const MAX_EVIDENCE = 20;
 
@@ -163,7 +164,9 @@ export function createDetector(
   let aboveSince: number | undefined;
   let lastPrompt: number | undefined;
 
-  const inWindow = (at: number, now: number) => now - at >= 0 && now - at <= config.windowMs;
+  // A signal is often stamped a moment after the tick's own `now`; that is not the future.
+  const inWindow = (at: number, now: number) =>
+    now - at >= -CLOCK_SLACK_MS && now - at <= config.windowMs;
 
   function push(signal: Signal, now: number): void {
     if (!ok(now)) return;
