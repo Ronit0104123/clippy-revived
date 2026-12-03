@@ -13,7 +13,7 @@ import { fmtClock } from '../core/extract';
 import { isBuiltInSite } from '../shared/sites';
 import { contextView } from '../ui/context-view';
 import { el } from '../ui/dom';
-import { icon } from '../ui/icons';
+import { icon, type IconName } from '../ui/icons';
 import { mascot } from '../ui/mascot';
 
 // The popup, as a mountable component. All Chrome access goes through PopupApi so
@@ -29,7 +29,10 @@ export type PopupApi = {
   version: string;
 };
 
-type Tab = 'home' | 'sent' | 'settings';
+/** One home screen. Everything else is one tap behind the gear, with a way back. */
+type View = 'home' | 'settings' | 'sent';
+const BACK = { settings: 'home', sent: 'settings' } as const;
+const VIEW_TITLE = { settings: 'Settings', sent: 'What was sent' } as const;
 type SiteKind = 'unsupported' | 'builtin' | 'other';
 type Load<T> =
   { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; value: T };
@@ -62,8 +65,8 @@ const PAGE_LABEL = {
 /** Why "Ask Clippy" did not run, in words the user can act on. */
 const ASK_NOTE = {
   off: 'Clippy is paused. Turn it on first.',
-  snoozed: 'Clippy is snoozed. Resume it below.',
-  suppressed: 'Help is off for this site. Turn it back on below.',
+  snoozed: 'Clippy is snoozed.',
+  suppressed: 'Clippy is off for this site.',
   busy: 'Clippy is already showing a hint on this page.',
   no_page: 'Reload this page, then try again.',
 } as const;
@@ -75,8 +78,8 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   let url: string | undefined;
   let host: string | undefined;
   let kind: SiteKind = 'unsupported';
-  let current: Tab = 'home';
-  let renderedView: Tab | null = null;
+  let current: View = 'home';
+  let renderedView: View | null = null;
   let sent: Load<LastSent | null> = { state: 'loading' };
   let proxy: ProxyCheck = { state: 'idle' };
   let notice: string | null = null;
@@ -143,22 +146,9 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     render();
     const r = await api.askNow(tabId);
     asking = false;
-    askNote = r.ok ? "Asked. Look at the page for Clippy's card." : ASK_NOTE[r.reason];
+    askNote = r.ok ? null : ASK_NOTE[r.reason];
     render();
-  }
-
-  function askCard() {
-    const b = btn(
-      asking ? 'Asking Clippy…' : 'Ask Clippy',
-      () => void askClippy(),
-      'btn primary wide',
-      'ask',
-    );
-    b.disabled = asking;
-    return el('div', { class: 'block' }, [
-      b,
-      askNote ? el('p', { class: 'hint', text: askNote, attrs: { role: 'status' } }) : null,
-    ]);
+    if (r.ok) window.close(); // the hint is on the page, so get out of the way
   }
 
   // ---------- small builders ----------
@@ -202,27 +192,30 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       el('div', { class: 'skeleton' }),
     ]);
 
+  const iconBtn = (name: IconName, label: string, id: string, onClick: () => void) =>
+    el(
+      'button',
+      {
+        class: 'icon-btn',
+        attrs: { type: 'button', 'aria-label': label, title: label, 'data-focus': id },
+        on: { click: onClick },
+      },
+      [icon(name, 18)],
+    );
+
   // ---------- header ----------
   function header(s: Status | null) {
-    const on = !!s?.enabled && !s.snoozedUntil;
-    const line = !s
-      ? 'Loading…'
-      : !s.enabled
-        ? 'Paused everywhere'
-        : s.snoozedUntil
-          ? `Snoozed until ${time(s.snoozedUntil)}`
-          : 'On';
+    if (current !== 'home') {
+      const view = current;
+      return el('header', {}, [
+        iconBtn('back', 'Back', 'back', () => go(BACK[view])),
+        el('h1', { text: VIEW_TITLE[view] }),
+      ]);
+    }
     return el('header', {}, [
-      el('span', { class: 'logo' }, [mascot(24)]),
-      el('div', { class: 'brand' }, [
-        el('h1', { text: 'Clippy' }),
-        // The switch already shows "on", so that word is for screen readers only.
-        el('span', {
-          class: on ? 'sr' : 'state',
-          text: line,
-          attrs: { 'data-testid': 'global-status' },
-        }),
-      ]),
+      el('h1', { text: 'Clippy' }),
+      el('span', { class: 'grow' }),
+      iconBtn('gear', 'Settings', 'settings', () => go('settings')),
       toggle({
         id: 'main-toggle',
         label: 'Clippy on or off',
@@ -233,180 +226,116 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     ]);
   }
 
-  // ---------- tabs ----------
-  function tabs() {
-    const items: Array<[Tab, string]> = [
-      ['home', 'Home'],
-      ['sent', 'Sent'],
-      ['settings', 'Settings'],
-    ];
-    const list = el(
-      'div',
-      { attrs: { role: 'tablist', 'aria-label': 'Sections' } },
-      items.map(([key, label]) =>
-        el('button', {
-          text: label,
-          attrs: {
-            role: 'tab',
-            id: `tab-${key}`,
-            'aria-controls': `panel-${key}`,
-            'aria-selected': String(current === key),
-            tabindex: current === key ? '0' : '-1',
-            'data-focus': `tab-${key}`,
-          },
-          on: { click: () => select(key) },
-        }),
-      ),
-    );
-    list.addEventListener('keydown', (e) => {
-      const k = (e as KeyboardEvent).key;
-      const i = items.findIndex(([key]) => key === current);
-      const next =
-        k === 'ArrowRight'
-          ? i + 1
-          : k === 'ArrowLeft'
-            ? i - 1
-            : k === 'Home'
-              ? 0
-              : k === 'End'
-                ? items.length - 1
-                : null;
-      if (next === null) return;
-      e.preventDefault();
-      const target = items[(next + items.length) % items.length];
-      if (target) select(target[0], true);
-    });
-    return list;
-  }
-
-  function select(t: Tab, focus = false) {
-    current = t;
+  function go(to: View) {
+    const from = current;
+    current = to;
     notice = null;
-    if (t === 'sent') void loadSent();
+    if (to === 'sent') void loadSent();
     render();
-    if (focus) container.querySelector<HTMLElement>(`#tab-${t}`)?.focus();
+    // Land on the way back, or on what was pressed to get here.
+    const id = to === 'home' ? 'settings' : to === 'settings' && from === 'sent' ? 'sent' : 'back';
+    container.querySelector<HTMLElement>(`[data-focus="${id}"]`)?.focus();
   }
 
-  const panel = (key: Tab, children: Array<Node | null>) =>
-    el(
-      'section',
-      {
-        class: 'panel',
-        attrs: {
-          role: 'tabpanel',
-          id: `panel-${key}`,
-          'aria-labelledby': `tab-${key}`,
-          tabindex: '0',
-        },
-      },
-      children,
-    );
+  const panel = (key: View, children: Array<Node | null>) =>
+    el('section', { class: 'panel', attrs: { id: `panel-${key}` } }, children);
+
+  const item = (title: string, control: Node, sub?: string) =>
+    el('div', { class: 'item' }, [
+      el('div', { class: 'item-text' }, [
+        el('p', { class: 'title', text: title }),
+        sub ? el('p', { class: 'host', text: sub }) : null,
+      ]),
+      control,
+    ]);
 
   // ---------- Home ----------
+  type Hero = { title: string; sub?: string; action?: Node | null; asleep?: boolean };
+
+  /** What to say, and the one thing to do about it. */
+  function hero(s: Status, site: string): Hero {
+    const reason = blockedReason(s, api.now());
+    const main = (text: string, id: string, onClick: () => void) =>
+      btn(text, onClick, 'btn primary', id);
+    if (!s.enabled)
+      return {
+        title: 'Clippy is off',
+        asleep: true,
+        action: main('Turn on', 'turn-on', () => void act({ type: 'setEnabled', enabled: true })),
+      };
+    if (kind === 'unsupported') return { title: "Clippy can't run on this page", asleep: true };
+    if (kind === 'other') {
+      if (/(^|\.)youtube\.com$/.test(host ?? ''))
+        return { title: 'Open a video to start', sub: 'Clippy helps when you keep rewinding.' };
+      if (/(^|\.)leetcode\.com$/.test(host ?? ''))
+        return { title: 'Open a problem to start', sub: 'Clippy helps when you get stuck.' };
+      return {
+        title: 'Clippy helps when you get stuck',
+        sub: 'It works on LeetCode problems and YouTube videos.',
+        action: el('a', {
+          class: 'btn primary',
+          text: 'Open LeetCode',
+          attrs: {
+            href: 'https://leetcode.com/problemset/',
+            target: '_blank',
+            rel: 'noreferrer',
+            'data-focus': 'open',
+          },
+        }),
+      };
+    }
+    if (reason === 'snoozed')
+      return {
+        title: `Asleep until ${time(s.snoozedUntil ?? api.now())}`,
+        asleep: true,
+        action: main('Wake up', 'wake', () => void act({ type: 'setSnooze', on: false })),
+      };
+    if (reason === 'suppressed')
+      return {
+        title: `Off for ${site}`,
+        asleep: true,
+        action: main('Turn on here', 'turn-on-here', () => void setSite(true)),
+      };
+    if (!tab)
+      return {
+        title: 'Reload to start',
+        sub: 'This page was open before Clippy.',
+        action:
+          tabId === undefined
+            ? null
+            : main(
+                'Reload page',
+                'reload',
+                () => void api.reloadTab(tabId!).then(() => window.close()),
+              ),
+      };
+    const ask = main(asking ? 'One moment…' : 'Get a hint', 'ask', () => void askClippy());
+    ask.disabled = asking;
+    if (tab.problem?.solved) return { title: 'Solved. Nice work!', action: ask };
+    return tab.evidence.length
+      ? { title: 'Want a hint?', sub: tab.evidence.slice(0, 2).join(', '), action: ask }
+      : { title: "I'm here if you get stuck", action: ask };
+  }
+
   function home(s: Status) {
-    const now = api.now();
-    const reason = blockedReason(s, now);
-    let big: string, sub: string;
-    let reload = false;
-    if (!s.enabled) [big, sub] = ['Paused', 'Nothing is being watched.'];
-    else if (tab && reason === 'snoozed')
-      [big, sub] = [`Snoozed until ${time(s.snoozedUntil ?? now)}`, "Clippy won't ask until then."];
-    else if (tab && reason === 'suppressed')
-      [big, sub] = ['Off for this site', 'Turn it back on below.'];
-    else if (tab?.problem?.solved) [big, sub] = ['Solved', 'Clippy will stay quiet on this one.'];
-    else if (tab)
-      [big, sub] = [
-        'Watching this tab',
-        tab.evidence.length
-          ? `Noticed: ${tab.evidence.slice(0, 2).join(', ')}`
-          : 'No signs that you are stuck.',
-      ];
-    else if (kind === 'unsupported')
-      [big, sub] = ['Not available here', "Clippy can't run on browser pages."];
-    else if (kind === 'builtin') {
-      [big, sub] = ['Reload to start', 'This page was open before Clippy started.'];
-      reload = true;
-    } else
-      [big, sub] = ['Clippy works on LeetCode and YouTube', 'Open a problem or a video to start.'];
-
-    const siteOn = kind === 'builtin' && !s.suppressed;
+    const reason = blockedReason(s, api.now());
     const site = host?.replace(/^www\./, '') ?? 'this site';
-    const item = (title: string, control: Node, sub?: string) =>
-      el('div', { class: 'item' }, [
-        el('div', { class: 'item-text' }, [
-          el('p', { class: 'title', text: title }),
-          sub ? el('p', { class: 'host', text: sub }) : null,
-        ]),
-        control,
-      ]);
-
+    const h = hero(s, site);
     return panel('home', [
-      el('div', { class: 'status' }, [
-        el('p', { class: 'big', text: big, attrs: { 'data-testid': 'tab-status' } }),
-        el('p', { class: 'hint', text: sub }),
+      el('div', { class: h.asleep ? 'hero asleep' : 'hero' }, [
+        el('span', { class: 'face' }, [mascot(36)]),
+        el('p', { class: 'big', text: h.title, attrs: { 'data-testid': 'tab-status' } }),
+        h.sub ? el('p', { class: 'hint', text: h.sub }) : null,
+        h.action ?? null,
+        askNote ? el('p', { class: 'hint', text: askNote, attrs: { role: 'status' } }) : null,
       ]),
-      reload && tabId !== undefined
-        ? btn(
-            'Reload page',
-            () => void api.reloadTab(tabId!).then(() => window.close()),
-            'btn primary wide',
-            'reload',
-          )
-        : null,
-      tab?.problem ? problemCard(tab.problem) : null,
-      tab?.video ? videoCard(tab.video) : null,
-      tab && !reason ? askCard() : null,
-      // Nothing to switch on sites Clippy never runs on, so no dead toggle there.
-      kind === 'builtin' || s.enabled
-        ? el('div', { class: 'list' }, [
-            kind === 'builtin'
-              ? item(
-                  `Help on ${site}`,
-                  toggle({
-                    id: 'site-toggle',
-                    label: `Help on ${site}`,
-                    checked: siteOn,
-                    disabled: !s.enabled,
-                    onChange: (v) => void setSite(v),
-                  }),
-                )
-              : null,
-            kind === 'builtin' && host
-              ? item(
-                  'Auto hints',
-                  toggle({
-                    id: 'auto-toggle',
-                    label: `Auto hints on ${site}`,
-                    checked: s.autoHints,
-                    disabled: !siteOn,
-                    onChange: (v) => void (host && setAuto(host, v)),
-                  }),
-                  s.autoHints
-                    ? "Appear on their own when you're stuck"
-                    : 'Off: Clippy asks before sending anything',
-                )
-              : null,
-            s.enabled
-              ? s.snoozedUntil
-                ? item(
-                    'Snoozed on all sites',
-                    btn(
-                      'Resume',
-                      () => void act({ type: 'setSnooze', on: false }),
-                      'btn small',
-                      'snooze',
-                    ),
-                  )
-                : item(
-                    'Snooze',
-                    btn(
-                      '30 min',
-                      () => void act({ type: 'setSnooze', on: true }),
-                      'btn small',
-                      'snooze',
-                    ),
-                  )
-              : null,
+      !reason && tab?.problem ? problemCard(tab.problem) : null,
+      !reason && tab?.video ? videoCard(tab.video) : null,
+      // Only where Clippy can run, and only while it is on: no dead switches.
+      kind === 'builtin' && !reason
+        ? el('div', { class: 'quick' }, [
+            btn('Snooze 30 min', () => void act({ type: 'setSnooze', on: true }), 'link', 'snooze'),
+            btn(`Turn off for ${site}`, () => void setSite(false), 'link', 'site-off'),
           ])
         : null,
     ]);
@@ -463,10 +392,9 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       el('p', {
         class: 'hint',
         text: v.segment
-          ? `Rewound to ${fmtClock(v.segment.start)}–${fmtClock(v.segment.end)} ${v.rewinds}× · Clippy asks after 4`
-          : 'Clippy asks if you keep replaying the same part.',
+          ? `Rewound to ${fmtClock(v.segment.start)}–${fmtClock(v.segment.end)} ${v.rewinds}×`
+          : 'Turn on captions (CC) for better hints.',
       }),
-      el('p', { class: 'hint', text: 'Turn on captions (CC) for better hints.' }),
     ]);
   }
 
@@ -511,7 +439,6 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     };
     return panel('sent', [
       el('div', { class: 'status' }, [
-        el('p', { class: 'big', text: 'Last request' }),
         el('p', {
           class: 'hint',
           text: `${time(v.at)} · ${v.host} · ${PAGE_LABEL[v.pageType]} · ${LEVEL_LABEL[v.level]}`,
@@ -677,6 +604,9 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     // LeetCode-only settings would just confuse someone on YouTube.
     const onYouTube = /(^|\.)youtube\.com$/.test(host ?? '');
 
+    // The site in this tab has its own switch.
+    const others = s.autoHosts.filter((h) => kind !== 'builtin' || h !== host);
+
     return panel('settings', [
       section(
         'How often Clippy offers help',
@@ -702,9 +632,26 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         'sens-label',
       ),
       ...(onYouTube ? [] : leetcode),
-      s.autoHosts.length
-        ? section('Auto hints', [
-            hostList(s.autoHosts, 'Turn off', 'auto', (h) => void setAuto(h, false)),
+      kind === 'builtin' && host
+        ? section(null, [
+            item(
+              `AI hints on ${host.replace(/^www\./, '')}`,
+              toggle({
+                id: 'auto-toggle',
+                label: `AI hints on ${host.replace(/^www\./, '')}`,
+                checked: s.autoHints,
+                disabled: s.suppressed,
+                onChange: (v) => void (host && setAuto(host, v)),
+              }),
+              s.autoHints
+                ? 'On. Clippy still asks before each hint.'
+                : 'Off. Nothing from this site is sent.',
+            ),
+          ])
+        : null,
+      others.length
+        ? section('AI hints on other sites', [
+            hostList(others, 'Turn off', 'auto', (h) => void setAuto(h, false)),
           ])
         : null,
       s.blockedHosts.length
@@ -717,6 +664,15 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
             ),
           ])
         : null,
+      el(
+        'button',
+        {
+          class: 'nav',
+          attrs: { type: 'button', 'data-focus': 'sent' },
+          on: { click: () => go('sent') },
+        },
+        [el('span', { text: 'What was sent' }), icon('chevron', 16)],
+      ),
       section(null, [advanced]),
     ]);
   }
@@ -739,14 +695,19 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     } else if (!s) {
       body.push(el('div', { class: 'panel' }, [skeleton()]));
     } else {
-      body.push(tabs());
       if (current === 'home') body.push(home(s));
       if (current === 'sent') body.push(sentPanel());
       if (current === 'settings') body.push(settings(s));
       if (notice && current !== 'sent')
         body.push(el('p', { class: 'hint notice', text: notice, attrs: { role: 'status' } }));
     }
-    if (current === 'home') body.push(el('footer', { text: 'Nothing is sent until you say yes.' }));
+    if (current === 'home')
+      body.push(
+        el('footer', {}, [
+          icon('lock', 13),
+          el('span', { text: 'Nothing is sent until you say yes' }),
+        ]),
+      );
     // Re-rendering swaps out the scrolling panel, which would jump back to the top
     // (the 1 s poll re-renders whenever the page state changes). Keep the scroll
     // position while the same view stays open; a different view starts at the top.

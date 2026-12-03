@@ -79,27 +79,31 @@ beforeEach(() => {
 const q = <T extends Element = HTMLElement>(sel: string) =>
   root.querySelector<T & HTMLElement>(sel);
 
-describe('popup: ask Clippy now', () => {
-  const askButton = () =>
-    [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Ask Clippy'),
-    );
+const press = (id: string) => q<HTMLButtonElement>(`[data-focus="${id}"]`)!.click();
+const openSettings = () => press('settings');
+const openSent = async () => {
+  openSettings();
+  press('sent');
+  await flush();
+};
 
-  it('asks the open tab and confirms', async () => {
+describe('popup: ask Clippy now', () => {
+  it('asks the open tab, then closes so the hint can be seen', async () => {
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {});
     const askNow = vi.fn(async () => ({ ok: true as const }));
     const { api } = fake({ askNow });
     await mountPopup(root, api).init();
-    askButton()!.click();
+    press('ask');
     await flush();
     expect(askNow).toHaveBeenCalledWith(1);
-    expect(root.textContent).toContain("Asked. Look at the page for Clippy's card.");
+    expect(close).toHaveBeenCalled();
   });
 
   it('says why nothing happened when the page is busy', async () => {
     const askNow = vi.fn(async () => ({ ok: false as const, reason: 'busy' as const }));
     const { api } = fake({ askNow });
     await mountPopup(root, api).init();
-    askButton()!.click();
+    press('ask');
     await flush();
     expect(root.textContent).toContain('already showing a hint');
   });
@@ -127,9 +131,7 @@ describe('popup: scroll position', () => {
     const popup = mountPopup(root, api);
     await popup.init();
     root.querySelector<HTMLElement>('.panel')!.scrollTop = 120;
-    [...root.querySelectorAll<HTMLElement>('[role="tab"]')]
-      .find((t) => t.textContent?.includes('Settings'))!
-      .click();
+    openSettings();
     await flush();
     expect(root.querySelector<HTMLElement>('.panel')!.scrollTop).toBe(0);
   });
@@ -143,11 +145,10 @@ describe('popup: main toggle', () => {
     expect(sw.getAttribute('role')).toBe('switch');
     expect(sw.getAttribute('aria-label')).toBe('Clippy on or off');
     expect(sw.checked).toBe(true);
-    expect(q('[data-testid="global-status"]')?.textContent).toBe('On');
-    expect(q('[data-testid="tab-status"]')?.textContent).toBe('Watching this tab');
+    expect(q('[data-testid="tab-status"]')?.textContent).toBe('Want a hint?');
   });
 
-  it('turning it off sends setEnabled and shows Paused, keeping focus on the switch', async () => {
+  it('turning it off sends setEnabled and shows it, keeping focus on the switch', async () => {
     const { api, calls } = fake();
     await mountPopup(root, api).init();
     const sw = q<HTMLInputElement>('#main-toggle')!;
@@ -155,8 +156,7 @@ describe('popup: main toggle', () => {
     sw.click();
     await flush();
     expect(calls).toContainEqual({ type: 'setEnabled', enabled: false });
-    expect(q('[data-testid="global-status"]')?.textContent).toBe('Paused everywhere');
-    expect(q('[data-testid="tab-status"]')?.textContent).toBe('Paused');
+    expect(q('[data-testid="tab-status"]')?.textContent).toBe('Clippy is off');
     expect(document.activeElement?.id).toBe('main-toggle');
   });
 
@@ -176,15 +176,51 @@ describe('popup: main toggle', () => {
     expect(reloadTab).toHaveBeenCalledWith(1);
   });
 
-  it('tabs are keyboard navigable with arrow keys', async () => {
+  it('settings and back: focus follows, so the keyboard never gets lost', async () => {
     const { api } = fake();
     await mountPopup(root, api).init();
-    q('#tab-home')!.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }),
-    );
+    const focused = () => (document.activeElement as HTMLElement).dataset.focus;
+    openSettings();
+    expect(root.querySelector('h1')?.textContent).toBe('Settings');
+    expect(focused()).toBe('back');
+    press('sent');
     await flush();
-    expect(q('#tab-sent')?.getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement?.id).toBe('tab-sent');
+    expect(root.querySelector('h1')?.textContent).toBe('What was sent');
+    press('back');
+    expect(focused()).toBe('sent');
+    press('back');
+    expect(q('[data-testid="tab-status"]')).not.toBeNull();
+    expect(focused()).toBe('settings');
+  });
+
+  it('home has one main button, and it fits the state', async () => {
+    const main = () => [...root.querySelectorAll('.btn.primary')].map((b) => b.textContent);
+    const show = async (over: Partial<PopupApi>, prefs: Partial<typeof DEFAULT_PREFS> = {}) => {
+      root.replaceChildren();
+      const { api } = fake({
+        send: async () => ({
+          ok: true,
+          status: statusFor({ ...DEFAULT_PREFS, ...prefs }, 'leetcode.com', NOW),
+        }),
+        ...over,
+      });
+      await mountPopup(root, api).init();
+      return main();
+    };
+    const at = (url: string) => ({
+      activeTab: async () => ({ id: 1, url }),
+      tabState: async () => null,
+    });
+    expect(await show({})).toEqual(['Get a hint']);
+    expect(await show({}, { enabled: false })).toEqual(['Turn on']);
+    expect(await show({}, { snoozedUntil: NOW + 60_000 })).toEqual(['Wake up']);
+    expect(await show({ tabState: async () => null })).toEqual(['Reload page']);
+    expect(await show(at('https://github.com/'))).toEqual(['Open LeetCode']);
+    expect(await show(at('https://www.youtube.com/'))).toEqual([]);
+    expect(root.textContent).toContain('Open a video to start');
+    expect(await show(at('https://leetcode.com/problemset/'))).toEqual([]);
+    expect(root.textContent).toContain('Open a problem to start');
+    expect(await show(at('chrome://extensions'))).toEqual([]);
   });
 });
 
@@ -192,8 +228,7 @@ describe('popup: what was sent', () => {
   it('shows the exact text as plain text, never as HTML', async () => {
     const { api } = fake();
     await mountPopup(root, api).init();
-    q<HTMLButtonElement>('#tab-sent')!.click();
-    await flush();
+    await openSent();
     const pre = q('[data-testid="sent-text"]')!;
     expect(pre.textContent).toContain('<img src=x onerror=alert(1)>');
     expect(root.querySelector('img')).toBeNull();
@@ -219,8 +254,7 @@ describe('popup: what was sent', () => {
           : { ok: true, status: statusFor({ ...DEFAULT_PREFS }, 'leetcode.com', NOW) },
     });
     await mountPopup(root, api).init();
-    q<HTMLButtonElement>('#tab-sent')!.click();
-    await flush();
+    await openSent();
     const view = q('[data-testid="sent-text"]')!;
     expect(view.querySelector('pre.code')?.textContent).toContain('1: for (;;) {}');
     expect(view.textContent).toContain('Your code (javascript)');
@@ -232,8 +266,7 @@ describe('popup: what was sent', () => {
   it('clear data empties it', async () => {
     const { api, calls } = fake();
     await mountPopup(root, api).init();
-    q<HTMLButtonElement>('#tab-sent')!.click();
-    await flush();
+    await openSent();
     q<HTMLButtonElement>('[data-focus="clear"]')!.click();
     await flush();
     expect(calls).toContainEqual({ type: 'clearData' });
@@ -248,8 +281,7 @@ describe('popup: what was sent', () => {
           : { ok: true, status: statusFor(DEFAULT_PREFS, undefined, NOW) },
     });
     await mountPopup(root, api).init();
-    q<HTMLButtonElement>('#tab-sent')!.click();
-    await flush();
+    await openSent();
     expect(q('[data-testid="sent-empty"]')?.textContent).toMatch(/Nothing has been sent/);
   });
 });
@@ -268,7 +300,7 @@ describe('popup: LeetCode problem', () => {
   it('switching to interview pace sends setPracticeMode', async () => {
     const { api, calls } = fake();
     await mountPopup(root, api).init();
-    q<HTMLButtonElement>('#tab-settings')!.click();
+    openSettings();
     q<HTMLInputElement>('#practice-interview')!.click();
     await flush();
     expect(calls).toContainEqual({ type: 'setPracticeMode', mode: 'interview' });
@@ -278,7 +310,7 @@ describe('popup: LeetCode problem', () => {
 describe('popup: code mode', () => {
   const open = async (api: PopupApi) => {
     await mountPopup(root, api).init();
-    q<HTMLButtonElement>('#tab-settings')!.click();
+    openSettings();
   };
   const sw = () => q<HTMLInputElement>('#allow-code')!;
 
@@ -336,8 +368,7 @@ describe('popup: code mode', () => {
             : { ok: true, status: statusFor({ ...DEFAULT_PREFS }, 'leetcode.com', NOW) },
       });
       await mountPopup(root, api).init();
-      q<HTMLButtonElement>('#tab-sent')!.click();
-      await flush();
+      await openSent();
       expect(q('[data-testid="code-mode-note"]') !== null).toBe(expected);
     }
   });
@@ -365,26 +396,57 @@ describe('popup: YouTube', () => {
   });
 });
 
-describe('popup: site switch', () => {
-  it('is shown and works on a supported site', async () => {
+describe('popup: this site', () => {
+  it('can be turned off from home', async () => {
     const { api, calls } = fake();
     await mountPopup(root, api).init();
-    const sw = q<HTMLInputElement>('#site-toggle')!;
-    expect(sw.disabled).toBe(false);
-    sw.click();
+    press('site-off');
     await flush();
     expect(calls).toContainEqual({ type: 'setSuppressed', host: 'leetcode.com', suppressed: true });
   });
 
-  it('is hidden on a site Clippy does not run on, while snooze stays', async () => {
+  it('once off, offers to turn it back on', async () => {
+    const calls: Message[] = [];
+    const { api } = fake({
+      send: async (m) => {
+        calls.push(m);
+        const prefs = { ...DEFAULT_PREFS, suppressedHosts: ['leetcode.com'] };
+        return { ok: true, status: statusFor(prefs, 'leetcode.com', NOW) };
+      },
+    });
+    await mountPopup(root, api).init();
+    expect(q('[data-testid="tab-status"]')?.textContent).toBe('Off for leetcode.com');
+    expect(q('[data-focus="snooze"]')).toBeNull();
+    press('turn-on-here');
+    await flush();
+    expect(calls).toContainEqual({
+      type: 'setSuppressed',
+      host: 'leetcode.com',
+      suppressed: false,
+    });
+  });
+
+  it('snooze and AI hints still work', async () => {
+    const { api, calls } = fake();
+    await mountPopup(root, api).init();
+    press('snooze');
+    await flush();
+    expect(calls).toContainEqual({ type: 'setSnooze', on: true });
+    openSettings();
+    q<HTMLInputElement>('#auto-toggle')!.click();
+    await flush();
+    expect(calls).toContainEqual({ type: 'setAutoHints', host: 'leetcode.com', allowed: true });
+  });
+
+  it('shows no site controls where Clippy does not run', async () => {
     const { api } = fake({
       activeTab: async () => ({ id: 1, url: 'https://github.com/' }),
       tabState: async () => null,
     });
     await mountPopup(root, api).init();
-    expect(q('#site-toggle')).toBeNull();
-    expect(q('[data-testid="tab-status"]')?.textContent).toContain('LeetCode and YouTube');
-    expect(q('[data-focus="snooze"]')).not.toBeNull();
+    expect(q('[data-focus="site-off"]')).toBeNull();
+    expect(q('[data-focus="snooze"]')).toBeNull();
+    expect(root.textContent).toContain('LeetCode problems and YouTube videos');
   });
 });
 
@@ -397,7 +459,7 @@ describe('popup: settings match the site', () => {
   ])('%s shows LeetCode settings: %s', async (url, shown) => {
     const { api } = fake({ activeTab: async () => ({ id: 1, url }), tabState: async () => null });
     await mountPopup(root, api).init();
-    q<HTMLButtonElement>('#tab-settings')!.click();
+    openSettings();
     expect(q('#practice-interview') !== null).toBe(shown);
     expect(q('#allow-code') !== null).toBe(shown);
     expect(q('#sens-1')).not.toBeNull();
