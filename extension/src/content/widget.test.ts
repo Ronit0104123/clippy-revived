@@ -212,6 +212,7 @@ describe('opted-in site', () => {
 
   it.each([
     ['rate_limited', 'Too many requests', true],
+    ['daily_limit', 'Out of hints for today', false],
     ['network', "Couldn't reach the helper", true],
     ['not_configured', 'Helper is not connected', false],
     ['no_consent', 'Hints are off for this site', false],
@@ -242,5 +243,105 @@ describe('minimize', () => {
     pill.click();
     expect(root.querySelector<HTMLElement>('.card')!.hidden).toBe(false);
     expect(w.isOpen()).toBe(true);
+  });
+});
+
+describe('side button', () => {
+  const launcher = () => root.querySelector<HTMLButtonElement>('.launcher')!;
+
+  it('is hidden until switched on, has a label, and asks for help when clicked', () => {
+    const onAsk = vi.fn();
+    const w = createWidget(root, {
+      onAsk,
+      onFeedback: vi.fn(),
+      getPreview: () => ({ text: '', truncated: false, redactions: 0 }),
+      request: vi.fn(),
+      allow: vi.fn(),
+    });
+    expect(launcher().hidden).toBe(true);
+    w.setLauncher(true);
+    expect(launcher().hidden).toBe(false);
+    expect(launcher().getAttribute('aria-label')).toBe('Ask Clippy');
+    launcher().click();
+    expect(onAsk).toHaveBeenCalledOnce();
+    w.setLauncher(false);
+    expect(launcher().hidden).toBe(true);
+  });
+
+  it('steps aside while a card is open and comes back after', () => {
+    const { w } = setup();
+    w.setLauncher(true);
+    w.offer(OFFER);
+    expect(launcher().hidden).toBe(true);
+    w.close();
+    expect(launcher().hidden).toBe(false);
+  });
+
+  it('shows a loading card when the user asked, and stays quiet when it was automatic', async () => {
+    const { w } = setup();
+    const asked = w.deliver(['You asked'], true);
+    expect(title()).toMatch(/Getting the nudge/);
+    await asked;
+    w.close();
+    const auto = w.deliver(['stuck']);
+    expect(root.querySelector('.card')).toBeNull();
+    await auto;
+  });
+});
+
+describe('ready-made tip', () => {
+  const TIP = {
+    hint: "Line 3 doesn't look like code yet.",
+    steps: ['Work the example by hand.', 'Write it as a sentence.'],
+    next: { level: 2 as const, label: 'Show the approach' },
+  };
+  const make = (consent: WidgetHandlers['consent']) => {
+    const request = vi.fn(async () => ({ ok: true as const, hint: HINT }));
+    const allow = vi.fn(async () => true);
+    const w = createWidget(root, {
+      onFeedback: vi.fn(),
+      consent,
+      getPreview: () => ({ text: CTX, code: CODE, truncated: false, redactions: 0 }),
+      request,
+      allow,
+    });
+    return { w, request, allow };
+  };
+
+  it('shows at once and sends nothing', async () => {
+    const { w, request } = make(() => null);
+    w.tip(TIP, ["the code doesn't look like a solution yet"]);
+    await flush();
+    expect(root.textContent).toContain(TIP.hint);
+    expect(root.textContent).toContain('Nothing was sent');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('asks for a real hint only on click, at the tip level, without repeating the tip', async () => {
+    const { w, request } = make(() => null);
+    w.tip(TIP, []);
+    button('Show the approach').click();
+    await flush();
+    expect(request).toHaveBeenCalledWith({
+      level: 2,
+      contextText: CTX,
+      code: CODE,
+      previous: [TIP.hint],
+    });
+  });
+
+  it('on a new site, "more" asks for consent first and then goes to the same level', async () => {
+    const { w, request, allow } = make(() => ({ host: 'leetcode.com', sends: ['Your code'] }));
+    w.tip(TIP, []);
+    button('Show the approach').click();
+    await flush();
+    expect(title()).toBe('Stuck? Clippy can jump in');
+    expect(request).not.toHaveBeenCalled();
+    button('Turn on and show hint').click();
+    await flush();
+    expect(allow).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ level: 2, previous: [TIP.hint] }),
+    );
   });
 });

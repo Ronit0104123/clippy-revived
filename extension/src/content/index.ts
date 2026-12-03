@@ -4,6 +4,7 @@ import { buildVideoContext, extractContext } from '../core/extract';
 import { problemSlug } from '../core/leetcode';
 import { blockedReason, effectiveScale } from '../core/prefs';
 import type { Signal } from '../core/signals';
+import { localTip } from '../core/tips';
 import {
   type AskNowResult,
   type PageType,
@@ -22,7 +23,8 @@ import { createWidget, WIDGET_CSS } from './widget';
 
 // Orchestrator: collectors → detector → widget. One instance per tab.
 // Page text is read only when Clippy is about to help: to show the one-time
-// consent preview, or (after opt-in) to build the hint request.
+// consent preview, or (after opt-in) to build the hint request. The code in the editor is
+// also checked on this device while Clippy is on, to notice when it is off track.
 
 const TICK_MS = 1000;
 
@@ -40,6 +42,8 @@ const SENDS: Partial<Record<PageType, string[]>> = {
   ],
 };
 const RECENT_MAX = 6;
+/** A code problem must have lasted this long before it answers an explicit ask. */
+const ASKED_TIP_MS = 8_000;
 const CODE_MODE_NOTE = 'Code mode is on: a level 3 reply can include the full code';
 
 async function main() {
@@ -66,7 +70,7 @@ async function main() {
     problem?.onSignal(signal);
     video?.onSignal(signal);
     detector.push(signal, now);
-    if (!['idle', 'dwell', 'edit', 'timeOnTask'].includes(signal.kind)) {
+    if (!['idle', 'dwell', 'edit', 'timeOnTask', 'offTrack'].includes(signal.kind)) {
       recent.unshift({ at: now, signal });
       recent.length = Math.min(recent.length, RECENT_MAX);
     }
@@ -93,6 +97,8 @@ async function main() {
   document.documentElement.append(host);
 
   const widget = createWidget(root, {
+    onAsk: () => askNow(),
+    consent: () => (status?.autoHints ? null : consentInfo()),
     onFeedback: (action) => void send({ type: 'feedback', action, pageType }).then(refreshStatus),
     getPreview: () =>
       video ? buildVideoContext(video.info()) : extractContext(document, pageType),
@@ -131,22 +137,29 @@ async function main() {
     },
   });
 
-  /** Stuck: hint straight away if this site is opted in, else ask once. */
-  const help = (evidence: string[]) => {
-    if (status?.autoHints) void widget.deliver(evidence);
-    else
-      widget.offer({
-        evidence,
-        host: location.hostname.replace(/^www\./, ''),
-        sends: [
-          ...(SENDS[pageType] ?? ['Visible text from this page, with sensitive bits removed']),
-          ...(status?.allowCode && pageType === 'coding' ? [CODE_MODE_NOTE] : []),
-        ],
-      });
+  const consentInfo = () => ({
+    host: location.hostname.replace(/^www\./, ''),
+    sends: [
+      ...(SENDS[pageType] ?? ['Visible text from this page, with sensitive bits removed']),
+      ...(status?.allowCode && pageType === 'coding' ? [CODE_MODE_NOTE] : []),
+    ],
+  });
+
+  /**
+   * Stuck: a ready-made tip if the code itself shows the problem (nothing is sent), else a hint
+   * straight away if this site is opted in, else ask once. `code` says whether a tip fits.
+   */
+  const help = (evidence: string[], asked = false, code = false) => {
+    const found = code ? collectors?.codeFinding() : null;
+    // Someone who asked while half way through a line wants a real hint, not a typo check.
+    const half = asked && found?.finding.issue !== 'gibberish' && (found?.ms ?? 0) < ASKED_TIP_MS;
+    if (found && !half) return widget.tip(localTip(found.finding, found.language), evidence);
+    if (status?.autoHints) void widget.deliver(evidence, asked);
+    else widget.offer({ evidence, ...consentInfo() });
   };
 
   /**
-   * "Ask Clippy" in the popup: the same path as a detected struggle, on demand.
+   * The side button, or "Ask Clippy" in the popup: the same path as a detected struggle, on demand.
    * It skips the timing rules (budget, hold, cooldown) but never the off, snooze or
    * per-site switches. A new site still gets the consent card first.
    */
@@ -157,7 +170,11 @@ async function main() {
     const now = Date.now();
     const ev = detector.evaluate(now);
     detector.markPrompted(now);
-    help(ev.score.evidence.length ? ev.score.evidence : ['You asked Clippy for a hint']);
+    help(
+      ev.score.evidence.length ? ev.score.evidence : ['You asked Clippy for a hint'],
+      true,
+      true,
+    );
     return { ok: true };
   }
 
@@ -246,8 +263,8 @@ async function main() {
       }
     }
 
-    collectors?.tick(now);
     const blocked = reason();
+    if (!blocked) collectors?.tick(now); // off or snoozed: don't even look
     if (!blocked) video?.tick();
     if (problem && !blocked && collectors) {
       const p = problem.tick(
@@ -258,11 +275,13 @@ async function main() {
       emit({ kind: 'timeOnTask', ms: p.activeMs, budgetMs: problem.budget(mode()) });
     }
 
+    widget.setLauncher(!blocked && (pageType === 'coding' || pageType === 'video'));
     const solved = problem?.get().solved ?? false;
     if (!blocked && !solved && !widget.isOpen() && detector.shouldPrompt(now)) {
       const ev = detector.evaluate(now);
       detector.markPrompted(now);
-      help(ev.score.evidence);
+      // Only when the code is why we are here: someone failing runs needs a real hint.
+      help(ev.score.evidence, false, ev.offTrack);
       void send({ type: 'struggleDetected', score: ev.score });
     }
 
