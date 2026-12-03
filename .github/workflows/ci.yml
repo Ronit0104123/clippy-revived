@@ -1,0 +1,37 @@
+name: CI
+
+# Runs on pull requests. Other workflows can also call it before they ship anything.
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck --workspaces --if-present
+      - run: npm test
+      - run: npm run build -w @clippy/extension
+      - name: Bundle the worker without deploying
+        run: npx wrangler deploy --dry-run
+        working-directory: proxy
+      - name: Check shipped dependencies for known vulnerabilities
+        run: npm audit --omit=dev --audit-level=high
