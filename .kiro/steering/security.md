@@ -48,6 +48,19 @@ These rules are non-negotiable for every change in this repo.
 - Code in a reply is rendered with `textContent` inside `<pre><code>`, never as HTML, and is
   never logged.
 
+## Asking first
+
+- Nothing is shown or sent because Clippy noticed something: it asks, and waits for a yes.
+- The question never takes keyboard focus, so typing can't count as a yes.
+- A hint never includes the fix unless the user asks for it.
+
+## Proxy
+
+- Deployed, `/hint` stays shut until `ALLOWED_EXTENSION_IDS` and the daily counter are set.
+- An extension ID can be copied, so it is never the only guard: the daily cap must also pass,
+  and it fails closed.
+- The counter stores salted hashes, never an IP address, and wipes them each UTC day.
+
 ## Secrets
 
 - API keys live only in Cloudflare Worker secrets (`GEMINI_API_KEY`, optional

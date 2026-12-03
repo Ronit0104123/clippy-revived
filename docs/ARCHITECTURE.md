@@ -60,13 +60,19 @@ proxy/src/     The Worker: request validation, caller check, limits, prompt, rou
    buffers on-screen captions in memory.
 4. Every second, signals go into `core/detector.ts`, which scores them against the
    time budget for that difficulty (`core/leetcode.ts`).
-5. When `detector.shouldPrompt()` is true, `content/index.ts` calls `help()`:
+5. When `detector.shouldPrompt()` is true, `content/index.ts` calls `suggest()`, which only asks:
+   - site opted in, or the code itself shows the problem → `widget.ask()`: "Stuck? Want a hint?"
+     It takes no focus, so typing can't answer it.
+   - otherwise → `widget.offer()`, the one-time card (what gets sent + exact text). It is the
+     question too. **Turn on** sends `setAutoHints`; nothing else has left the browser.
+6. After a yes, `help()` picks the help. The side button skips the question and starts here:
    - the code itself shows the problem (random typing, a line that does nothing, brackets that
-     can't match, a syntax error) → `widget.tip()` shows a ready-made tip from `core/tips.ts`. No request, so no
-     opt-in needed; asking for more goes through the opt-in as usual.
-   - site not opted in → `widget.offer()` shows the one-time card (what gets sent + exact
-     text). **Turn on** sends `setAutoHints`; nothing else has left the browser.
-   - site opted in → `widget.deliver()` fetches the hint first, then shows it.
+     can't match, a syntax error) → `widget.tip()` shows a ready-made tip from `core/tips.ts`:
+     where to look first, and the fix only after **Show the fix**. No request.
+   - otherwise → `widget.deliver()` fetches the first (gentlest) hint and shows it.
+
+`content/spotlight.ts` lights up the line and the sentence a hint is about (`line` and `quote` in the
+reply), in Clippy's own layer. The quote must be found word for word on the page, or nothing is drawn.
 
 ### 2. Getting a hint
 
