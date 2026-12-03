@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HintResponse } from '../shared/messages';
 import { createWidget, type HintCall, type WidgetHandlers } from './widget';
 
@@ -115,6 +115,64 @@ describe('opted-in site', () => {
     const box = root.querySelector<HTMLInputElement>('ol.steps input')!;
     box.click();
     expect(box.closest('li')?.classList.contains('done')).toBe(true);
+  });
+
+  describe('code in a reply (code mode)', () => {
+    const PAYLOAD = '<img src=x onerror=alert(1)>\nfor (const x of xs) { if (x < 2) {} }';
+    const codeHint = { ...HINT, code: PAYLOAD };
+    const copyButton = () => button('Copy');
+    const note = () => root.querySelector('.copy-note')?.textContent;
+
+    afterEach(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    });
+
+    it('shows nothing extra when the reply has no code', async () => {
+      const { w } = setup();
+      await w.deliver([]);
+      expect(root.querySelector('[data-testid="code"]')).toBeNull();
+      expect(root.querySelector('pre')).toBeNull();
+    });
+
+    it('renders code as text in pre > code, never as HTML', async () => {
+      const { w } = setup([{ ok: true, hint: codeHint }]);
+      await w.deliver([]);
+      const block = root.querySelector('[data-testid="code"]')!;
+      const code = block.querySelector('pre > code')!;
+      expect(code.textContent).toBe(PAYLOAD);
+      expect(code.children).toHaveLength(0);
+      expect(root.querySelector('img')).toBeNull();
+      expect(block.querySelector('pre')?.getAttribute('aria-label')).toBe('Suggested code');
+    });
+
+    it('Copy puts exactly the code on the clipboard', async () => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      const { w } = setup([{ ok: true, hint: codeHint }]);
+      await w.deliver([]);
+      copyButton().click();
+      await flush();
+      expect(writeText).toHaveBeenCalledWith(PAYLOAD);
+      expect(note()).toBe('Copied');
+    });
+
+    it('falls back to a hint to copy by hand when the clipboard is unavailable or refuses', async () => {
+      const { w } = setup([{ ok: true, hint: codeHint }]);
+      await w.deliver([]);
+      copyButton().click(); // jsdom has no navigator.clipboard
+      await flush();
+      expect(note()).toContain('Ctrl+C');
+
+      const writeText = vi.fn(async () => {
+        throw new Error('NotAllowedError');
+      });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      copyButton().click();
+      await flush();
+      expect(writeText).toHaveBeenCalled();
+      expect(note()).toContain('Ctrl+C');
+      expect(title()).toBe("Here's what to look at"); // the card is still fine
+    });
   });
 
   it('climbs the ladder and passes earlier hints along', async () => {

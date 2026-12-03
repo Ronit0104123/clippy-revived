@@ -23,9 +23,14 @@ export const StruggleScoreSchema = z.strictObject({
 });
 export type StruggleScore = z.infer<typeof StruggleScoreSchema>;
 
+/** Longest code block a reply may carry. Keep equal to proxy/src/schema.ts. */
+export const MAX_RESPONSE_CODE_CHARS = 4000;
+
 export const HintResponseSchema = z.strictObject({
   hint: z.string().min(1).max(600),
   steps: z.array(shortText).min(2).max(4),
+  /** Corrected or complete code. Only ever present when the user turned on code mode. */
+  code: z.string().min(1).max(MAX_RESPONSE_CODE_CHARS).optional(),
 });
 export type HintResponse = z.infer<typeof HintResponseSchema>;
 
@@ -111,6 +116,8 @@ export const MessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('setSuppressed'), host, suppressed: z.boolean() }),
   z.strictObject({ type: z.literal('setSensitivity'), level: SensitivitySchema }),
   z.strictObject({ type: z.literal('setPracticeMode'), mode: PracticeModeSchema }),
+  // Code mode: replies may include full code. Popup only: a page can never turn it on.
+  z.strictObject({ type: z.literal('setAllowCode'), allowed: z.boolean() }),
   // popup names the host; content may only change its own tab's host
   z.strictObject({ type: z.literal('setAutoHints'), host: host.optional(), allowed: z.boolean() }),
   z.strictObject({ type: z.literal('resetLearning') }),
@@ -146,6 +153,8 @@ export const StatusSchema = z.strictObject({
   scale: ScaleSchema,
   sensitivity: SensitivitySchema,
   practiceMode: PracticeModeSchema,
+  /** Code mode is on: replies may include full code. */
+  allowCode: z.boolean(),
   blockedHosts: z.array(host).max(500),
   /** Hints show up on their own on this host (user opted in once). */
   autoHints: z.boolean(),
@@ -177,6 +186,7 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
   setSuppressed: ['popup'],
   setSensitivity: ['popup'],
   setPracticeMode: ['popup'],
+  setAllowCode: ['popup'],
   setAutoHints: ['popup', 'content'],
   resetLearning: ['popup'],
   getLastSent: ['popup'],

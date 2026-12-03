@@ -82,6 +82,11 @@ proxy/src/     The Worker: request validation, rate limit, prompt, router, Gemin
    block, `<page_text>`, `<user_code>`, `<run_result>`, `<previous_hints>`, marked as untrusted
    data) and calls Gemini (`provider.ts`). For code the prompt tells the model to trace the
    code against the failing case, name the line, and say so when the code is correct.
+   **Code mode** (`prefs.allowCode`, off by default, set only from the popup): the background
+   adds `allowCode` to the request from stored settings, so a page can't ask for it. The
+   proxy then swaps the "never write the full solution" rule for one that lets level 3 return
+   `code`, offers the model a `code` field in its response schema, and strips `code` from any
+   reply when the mode is off, the page isn't a coding problem, or the level isn't 3.
 5. The reply is validated on the Worker **and** in the background, then the card renders
    it with `textContent` only.
 
@@ -110,6 +115,7 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
 | Detect a new kind of struggle | Add a `Signal` in `core/signals.ts`, emit it in `content/collectors.ts`, score it in `core/detector.ts`                       |
 | Add a setting                 | `core/prefs.ts` (stored shape) → a message in `shared/messages.ts` → a case in `background/router.ts` → UI in `popup/app.ts`  |
 | Change what is sent           | `core/extract.ts` and `core/redact.ts` (both have tests); new fields go in `shared/messages.ts` **and** `proxy/src/schema.ts` |
+| Change what code mode allows  | `proxy/src/prompt.ts` (rules), `proxy/src/schema.ts` (`codeAllowedInReply`: where code may appear)                            |
 | Change the hint style         | `proxy/src/prompt.ts`                                                                                                         |
 | Swap the LLM provider         | `proxy/src/provider.ts` (implement `LLMProvider`)                                                                             |
 | Tune YouTube                  | Rewind rules in `CONFIGS.video` (`core/detector.ts`); what is sent in `buildVideoContext` (`core/extract.ts`)                 |
@@ -123,6 +129,8 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
   replies all go through zod.
 - **Never render page or model text as HTML.** Use `el()` from `ui/dom.ts`, which only
   sets `textContent`.
+- **A page can't turn on code mode.** `allowCode` is not in `HintRequestSchema`, so a
+  `hintRequest` that carries one is refused; only the popup can send `setAllowCode`.
 - **No network before opt-in.** Only `background/proxy.ts` makes requests, and only for
   a `hintRequest` from a host in the stored opt-in list. The message itself can't claim
   consent.

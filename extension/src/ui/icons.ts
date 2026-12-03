@@ -30,6 +30,8 @@ const PATHS = {
   ],
   check: ['M5 12.5l4.5 4.5L19 7.5'],
   chevron: ['M9 6l6 6-6 6'],
+  code: ['M8 7l-5 5 5 5', 'M16 7l5 5-5 5', 'M14 5l-4 14'],
+  copy: ['M9 9h11v11H9z', 'M5 15V4h11'],
 } as const;
 
 export type IconName = keyof typeof PATHS;

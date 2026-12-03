@@ -91,6 +91,8 @@ export async function handleMessage(
       return save({ ...prefs, sensitivity: msg.level });
     case 'setPracticeMode':
       return save({ ...prefs, practiceMode: msg.mode });
+    case 'setAllowCode':
+      return save({ ...prefs, allowCode: msg.allowed });
     case 'setAutoHints':
       if (!host) return fail('no host');
       return save(setAutoHints(prefs, host, msg.allowed));
@@ -120,8 +122,11 @@ export async function handleMessage(
       await deps.session.setLastHintAt(now);
 
       // Host is deliberately not forwarded: the proxy only needs the text.
+      // allowCode comes from our own storage, never from the message (the schema has no such
+      // field, so a page that sends one is rejected above). Code mode is for coding pages only.
       const body = JSON.stringify({
         pageType: p.pageType,
+        allowCode: prefs.allowCode && p.pageType === 'coding',
         contextText: p.contextText,
         ...(p.code ? { code: p.code } : {}),
         ...(p.code && p.language ? { language: p.language } : {}),

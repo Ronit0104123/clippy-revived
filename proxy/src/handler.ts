@@ -1,5 +1,5 @@
 import { ProviderError, type LLMProvider, type ProviderName } from './provider';
-import { ProxyRequestSchema } from './schema';
+import { ProxyRequestSchema, withoutDisallowedCode } from './schema';
 import type { Limiter } from './ratelimit';
 
 // Page text 4k + code 6k + run result 1.5k + hints, with JSON escaping and non-ASCII headroom.
@@ -117,7 +117,8 @@ export function createHandler(deps: Deps) {
     meta.level = parsed.data.level;
 
     try {
-      return json(200, await deps.provider.hint(parsed.data));
+      // Belt and braces: the provider already drops `code` unless code mode is on.
+      return json(200, withoutDisallowedCode(parsed.data, await deps.provider.hint(parsed.data)));
     } catch (e) {
       // Never echo upstream details or page text back.
       const status = e instanceof ProviderError && e.status === 429 ? 429 : 502;

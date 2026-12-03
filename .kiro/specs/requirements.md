@@ -57,7 +57,7 @@ alternative. So consent is asked **once per site**, then hints are direct.
    `hintRequest` from a host without it is refused (`no_consent`). Revocable in the popup.
 3. Opted-in site + struggle → fetch the hint, then show it (no empty card, no questions).
 4. Hint ladder: 1 nudge (what's wrong, no technique named) → 2 approach (technique and
-   why) → 3 walkthrough (pseudocode-level, never final code). Earlier hints are sent along
+   why) → 3 walkthrough (pseudocode-level; final code only when the user turned on code mode, which is off by default). Earlier hints are sent along
    so the next level adds something new.
 5. Feedback: **Got it** (lowers the threshold slightly), **Too early** (raises it),
    **Not helpful**, **Snooze 30 min**.

@@ -580,3 +580,193 @@ describe('OpenAI provider', () => {
 
 const openAiOkBody = () =>
   Response.json({ choices: [{ message: { content: JSON.stringify(good) } }] });
+
+// Just the parts of the upstream request bodies that these tests look at.
+type Schema = {
+  properties: Record<string, unknown>;
+  required: string[];
+  additionalProperties?: boolean;
+};
+type GeminiBody = {
+  generationConfig: { maxOutputTokens: number; responseSchema: Schema };
+};
+type OpenAIBody = { response_format: { json_schema: { schema: Schema } } };
+
+describe('code mode', () => {
+  const SOLUTION = 'def search(nums, target):\n    return nums.index(target)';
+  const withCode = { ...good, code: SOLUTION };
+  const reqAt = (over: Record<string, unknown> = {}) =>
+    ({
+      pageType: 'coding',
+      contextText: 'Binary Search',
+      level: 3,
+      ...over,
+    }) as Parameters<typeof buildMessages>[0];
+  const fenced = '```python\n' + SOLUTION + '\n```';
+
+  const geminiReturning = (reply: unknown) => {
+    const calls: Array<GeminiBody> = [];
+    const fetchFn = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      calls.push(JSON.parse(String(init?.body)));
+      return Response.json({
+        candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }],
+      });
+    });
+    return { calls, p: new GeminiProvider('g', 'm', fetchFn as unknown as typeof fetch) };
+  };
+
+  describe('request schema', () => {
+    it.each([
+      ['on', { allowCode: true }],
+      ['off', { allowCode: false }],
+      ['absent', {}],
+    ])('accepts allowCode %s', async (_l, extra) => {
+      expect((await handler()(post({ ...body, ...extra }))).status).toBe(200);
+    });
+
+    it.each([
+      ['a string', 'yes'],
+      ['a number', 1],
+      ['null', null],
+    ])('rejects allowCode as %s', async (_l, v) => {
+      expect((await handler()(post({ ...body, allowCode: v }))).status).toBe(400);
+    });
+  });
+
+  describe('prompt', () => {
+    const sys = (r: Parameters<typeof buildMessages>[0]) => buildMessages(r)[0]?.content ?? '';
+    const usr = (r: Parameters<typeof buildMessages>[0]) => buildMessages(r)[1]?.content ?? '';
+
+    it('keeps the no-solutions rule when off, and says nothing about a code field', () => {
+      for (const r of [reqAt(), reqAt({ allowCode: false })]) {
+        expect(sys(r)).toContain('Never write the full solution');
+        expect(sys(r)).not.toContain('"code"');
+        expect(sys(r)).not.toContain('Code mode is ON');
+        expect(usr(r)).toContain('Still no final code');
+      }
+    });
+
+    it('lets level 3 return code when on, and replaces the rule', () => {
+      const r = reqAt({ allowCode: true });
+      expect(sys(r)).toContain('Code mode is ON');
+      expect(sys(r)).toContain('"code"');
+      expect(sys(r)).not.toContain('Never write the full solution');
+      expect(usr(r)).toContain('put the corrected code in "code"');
+      expect(usr(r)).not.toContain('Still no final code');
+    });
+
+    it('is the same prompt at levels 1 and 2 apart from the mode text', () => {
+      expect(usr(reqAt({ allowCode: true, level: 2 }))).toBe(usr(reqAt({ level: 2 })));
+    });
+
+    it('ignores allowCode on pages that are not coding problems', () => {
+      const v = reqAt({ pageType: 'video', allowCode: true });
+      expect(sys(v)).toBe(sys(reqAt({ pageType: 'video' })));
+      expect(sys(v)).toContain('Never write the full solution');
+    });
+  });
+
+  describe('response schema offered to the model', () => {
+    it('Gemini: the code field exists only for a level 3 request in code mode', async () => {
+      const off = geminiReturning(good);
+      await off.p.hint(reqAt({ allowCode: false }));
+      expect(off.calls[0]?.generationConfig.responseSchema.properties).not.toHaveProperty('code');
+
+      const on1 = geminiReturning(good);
+      await on1.p.hint(reqAt({ allowCode: true, level: 1 }));
+      expect(on1.calls[0]?.generationConfig.responseSchema.properties).not.toHaveProperty('code');
+
+      const on3 = geminiReturning(withCode);
+      await on3.p.hint(reqAt({ allowCode: true }));
+      const cfg = on3.calls[0]!.generationConfig;
+      expect(cfg.responseSchema.properties.code).toEqual({ type: 'STRING' });
+      expect(cfg.responseSchema.required).toEqual(['hint', 'steps']);
+      expect(cfg.maxOutputTokens).toBeGreaterThan(2048);
+    });
+
+    it('OpenAI: strict schema lists code as required and nullable only when on', async () => {
+      const bodies: Array<OpenAIBody> = [];
+      const fetchFn = vi.fn(async (_u: unknown, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return Response.json({ choices: [{ message: { content: JSON.stringify(good) } }] });
+      });
+      const p = new OpenAIProvider('o', 'm', fetchFn as unknown as typeof fetch);
+      await p.hint(reqAt());
+      await p.hint(reqAt({ allowCode: true }));
+      const [off, on] = bodies.map((b) => b.response_format.json_schema.schema) as [Schema, Schema];
+      expect(off.properties).not.toHaveProperty('code');
+      expect(off.required).toEqual(['hint', 'steps']);
+      expect(on.properties.code).toEqual({ type: ['string', 'null'] });
+      expect(on.required).toEqual(['hint', 'steps', 'code']);
+      expect(on.additionalProperties).toBe(false);
+    });
+  });
+
+  describe('the proxy drops code it was not asked for', () => {
+    it('provider: a model that returns code anyway is stripped when off', async () => {
+      const { p } = geminiReturning(withCode);
+      expect(await p.hint(reqAt({ allowCode: false }))).toEqual(good);
+      expect(await p.hint(reqAt())).toEqual(good);
+      expect(await p.hint(reqAt({ pageType: 'video', allowCode: true }))).toEqual(good);
+    });
+
+    it('provider: keeps code at level 3 when on, and drops it at levels 1 and 2', async () => {
+      const { p } = geminiReturning(withCode);
+      expect(await p.hint(reqAt({ allowCode: true }))).toEqual(withCode);
+      expect(await p.hint(reqAt({ allowCode: true, level: 2 }))).toEqual(good);
+      expect(await p.hint(reqAt({ allowCode: true, level: 1 }))).toEqual(good);
+    });
+
+    it('provider: strips a markdown fence and drops code that is empty or too long', async () => {
+      expect(
+        await geminiReturning({ ...good, code: fenced }).p.hint(reqAt({ allowCode: true })),
+      ).toEqual(withCode);
+      for (const code of ['   ', '', 42, 'x'.repeat(4001)])
+        expect(await geminiReturning({ ...good, code }).p.hint(reqAt({ allowCode: true }))).toEqual(
+          good,
+        );
+    });
+
+    it('OpenAI: a null code is simply absent', async () => {
+      const fetchFn = vi.fn(async () =>
+        Response.json({
+          choices: [{ message: { content: JSON.stringify({ ...good, code: null }) } }],
+        }),
+      );
+      const p = new OpenAIProvider('o', 'm', fetchFn as unknown as typeof fetch);
+      expect(await p.hint(reqAt({ allowCode: true }))).toEqual(good);
+    });
+
+    it('normalise drops code unless told it is allowed', () => {
+      expect(normalise(withCode)).toEqual(good);
+      expect(normalise(withCode, true)).toEqual(withCode);
+    });
+
+    it('handler: strips code from any provider when off, passes it when on', async () => {
+      const leaky: LLMProvider = { hint: async () => withCode };
+      const off = await handler(leaky)(post({ ...body, level: 3 }));
+      expect(await off.json()).toEqual(good);
+      const explicitOff = await handler(leaky)(post({ ...body, level: 3, allowCode: false }));
+      expect(await explicitOff.json()).toEqual(good);
+      const video = await handler(leaky)(
+        post({ pageType: 'video', contextText: 'x', level: 3, allowCode: true }),
+      );
+      expect(await video.json()).toEqual(good);
+      const early = await handler(leaky)(post({ ...body, level: 2, allowCode: true }));
+      expect(await early.json()).toEqual(good);
+
+      const on = await handler(leaky)(post({ ...body, level: 3, allowCode: true }));
+      expect(on.status).toBe(200);
+      expect(await on.json()).toEqual(withCode);
+    });
+
+    it('handler: code in a reply is never logged', async () => {
+      const entries: LogEntry[] = [];
+      const h = createHandler(
+        deps({ provider: { hint: async () => withCode }, log: (e) => entries.push(e) }),
+      );
+      await h(post({ ...body, level: 3, allowCode: true }));
+      expect(JSON.stringify(entries)).not.toContain('nums.index');
+    });
+  });
+});

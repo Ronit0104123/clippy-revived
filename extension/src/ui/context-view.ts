@@ -20,6 +20,8 @@ export type ContextInput = {
   code?: string | undefined;
   language?: string | undefined;
   runResult?: string | undefined;
+  /** Code mode was on for this request: the reply could include full code. */
+  allowCode?: boolean | undefined;
 };
 
 export function splitContext(text: string): ContextParts {
@@ -63,6 +65,13 @@ export function contextView(input: ContextInput, opts: { testId?: string } = {})
     [title ? el('div', { class: 'ctx-title', text: title }) : null, ...richText(page)],
   );
   return el('div', { class: 'ctx', attrs: opts.testId ? { 'data-testid': opts.testId } : {} }, [
+    input.allowCode
+      ? el('p', {
+          class: 'ctx-note',
+          text: 'Code mode was on: a level 3 reply can include full code.',
+          attrs: { 'data-testid': 'code-mode-note' },
+        })
+      : null,
     section('From the page', pageBody, count((title ?? '') + page)),
     input.runResult
       ? section(

@@ -22,6 +22,36 @@ describe('parsePrefs', () => {
       sensitivity: 1,
       practiceMode: 'practice',
       autoHosts: [],
+      allowCode: false,
+    });
+  });
+
+  describe('allowCode', () => {
+    it('is off by default and for prefs stored before the setting existed', () => {
+      expect(DEFAULT_PREFS.allowCode).toBe(false);
+      // What an older install has in storage: no allowCode key at all.
+      const old = parsePrefs({
+        enabled: true,
+        autoHosts: ['leetcode.com'],
+        practiceMode: 'interview',
+      });
+      expect(old.allowCode).toBe(false);
+      expect(old.autoHosts).toEqual(['leetcode.com']);
+      expect(old.practiceMode).toBe('interview');
+    });
+
+    it('keeps true, and repairs anything that is not a boolean to off', () => {
+      expect(parsePrefs({ allowCode: true }).allowCode).toBe(true);
+      for (const bad of ['true', 1, null, {}, []])
+        expect(parsePrefs({ allowCode: bad, enabled: false })).toMatchObject({
+          allowCode: false,
+          enabled: false,
+        });
+    });
+
+    it('shows up in the status the popup and page get', () => {
+      expect(statusFor(DEFAULT_PREFS, host, 0).allowCode).toBe(false);
+      expect(statusFor({ ...DEFAULT_PREFS, allowCode: true }, host, 0).allowCode).toBe(true);
     });
   });
 

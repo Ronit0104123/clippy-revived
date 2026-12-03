@@ -75,6 +75,7 @@ type HintResponse = {
   // proxy → background → widget
   hint: string; // direct, specific to their code / result / video part
   steps: string[]; // 2-4 concrete next actions
+  code?: string; // corrected or complete code; only when the user turned on code mode (level 3)
 };
 ```
 
@@ -85,7 +86,7 @@ type HintResponse = {
   `{ type: 'hintRequest', payload: HintRequest }`,
   `{ type: 'setAutoHints', allowed }` (host comes from the sender tab),
   `{ type: 'feedback', action: 'helpful' | 'biggerHint' | 'notNow' | 'notHelpful' | 'snooze' | 'neverThisSite' }`
-- background → proxy: `POST { contextText, code?, language?, runResult?, pageType, level, problem?, previous? }` → `{ hint, steps }`
+- background → proxy: `POST { contextText, code?, language?, runResult?, allowCode, pageType, level, problem?, previous? }` → `{ hint, steps, code? }`. `allowCode` comes from stored settings, never from the page; `code` is returned only in code mode, on coding pages, at level 3.
 
 ## Trust boundaries
 

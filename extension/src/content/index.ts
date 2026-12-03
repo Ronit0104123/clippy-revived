@@ -40,6 +40,7 @@ const SENDS: Partial<Record<PageType, string[]>> = {
   ],
 };
 const RECENT_MAX = 6;
+const CODE_MODE_NOTE = 'Code mode is on: a level 3 reply can include the full code';
 
 async function main() {
   if (chrome.extension.inIncognitoContext) return;
@@ -137,7 +138,10 @@ async function main() {
       widget.offer({
         evidence,
         host: location.hostname.replace(/^www\./, ''),
-        sends: SENDS[pageType] ?? ['Visible text from this page, with sensitive bits removed'],
+        sends: [
+          ...(SENDS[pageType] ?? ['Visible text from this page, with sensitive bits removed']),
+          ...(status?.allowCode && pageType === 'coding' ? [CODE_MODE_NOTE] : []),
+        ],
       });
   };
 
