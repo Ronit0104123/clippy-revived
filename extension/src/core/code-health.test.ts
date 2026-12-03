@@ -191,6 +191,54 @@ describe('code tracker', () => {
     expect(off(step(t, 'asdfasdf', 3_602_000, { active: false }))).toMatchObject({ ms: 0 });
   });
 
+  it('sees a wipe even when they start typing again at once, under long starter code', () => {
+    const start = `class Solution:\n    def twoSum(self, nums: List[int], target: int) -> List[int]:\n`;
+    const mine = `        for i in range(len(nums)):\n            for j in range(len(nums)):\n                if nums[i] + nums[j] == target:\n                    return [i, j]\n        return []`;
+    const t = createCodeTracker();
+    let now = 0;
+    const look = (code: string, typed = true) => {
+      now += 2000;
+      const lastEdit = typed ? now : now - 60_000;
+      return t
+        .update({
+          lines: lines(code),
+          language: 'python',
+          now,
+          lastEdit: now === 2000 ? 0 : lastEdit,
+          active: true,
+        })
+        .filter((s) => s.kind === 'rewrite').length;
+    };
+    expect(look(start)).toBe(0);
+    for (let round = 0; round < 3; round++) {
+      // The empty editor is never seen: the next look already shows a retyped first line.
+      expect(look(start + mine.slice(0, 60))).toBe(round ? 1 : 0);
+      expect(look(start + mine)).toBe(0);
+      expect(look(start + mine, false)).toBe(0);
+    }
+  });
+
+  it('small edits and tidying up are not a wipe', () => {
+    const t = createCodeTracker();
+    const body = Array.from({ length: 10 }, (_, i) => `        value${i} = nums[${i}] + 1`);
+    let now = 0;
+    const look = (code: string[]) => {
+      now += 2000;
+      return t
+        .update({
+          lines: lines(code.join('\n')),
+          language: 'python',
+          now,
+          lastEdit: now,
+          active: true,
+        })
+        .filter((s) => s.kind === 'rewrite').length;
+    };
+    expect(look(body)).toBe(0);
+    expect(look(body.slice(0, 7))).toBe(0);
+    expect(look(body.slice(0, 6))).toBe(0);
+  });
+
   it('reports wiping most of the code, only when the user did it', () => {
     const long = Array.from({ length: 10 }, (_, i) => `value${i} = compute(${i})`).join('\n');
     const rewrote = (o: object, lang = 'python') => {

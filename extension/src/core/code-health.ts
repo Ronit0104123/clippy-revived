@@ -195,7 +195,7 @@ export function inspectCode(
 export const findCodeIssue = (lines: CodeLine[], language: string | null): CodeIssue | null =>
   inspectCode(lines, language)?.issue ?? null;
 
-const REWRITE_MIN_CHARS = 80;
+const REWRITE_MIN_CHARS = 60;
 const REWRITE_DROP = 0.5;
 const RECENT_EDIT_MS = 4_000;
 const MAX_STEP_MS = 5_000;
@@ -216,6 +216,8 @@ export function createCodeTracker() {
   let starter: Set<string> | null = null;
   let prev: CodeLine[] = [];
   let editedLine: number | null = null;
+  /** Size of what was there before they typed, and the most they have added to it. */
+  let base = 0;
   let peak = 0;
 
   return {
@@ -275,13 +277,20 @@ export function createCodeTracker() {
       const size = o.lines.reduce((n, l) => n + l.text.trim().length, 0);
       if (o.language !== language) {
         language = o.language;
-        peak = size;
+        base = o.lastEdit <= languageAt ? size : 0;
+        peak = size - base;
       } else if (o.lines.every((l, i) => l.n === i + 1)) {
         const typed = o.now - o.lastEdit <= RECENT_EDIT_MS;
-        if (peak >= REWRITE_MIN_CHARS && peak - size >= peak * REWRITE_DROP) {
+        // Count only their own code: long starter code would hide that a short answer was wiped.
+        // Reopened work is part of `base`, so wiping into that counts too.
+        const wiped = (from: number, to: number) =>
+          from >= REWRITE_MIN_CHARS && from - to >= from * REWRITE_DROP;
+        const mine = Math.max(0, size - base);
+        if (wiped(peak, mine) || wiped(base, Math.min(base, size))) {
           if (typed) out.push({ kind: 'rewrite' });
-          peak = size;
-        } else peak = Math.max(peak, size);
+          base = Math.min(base, size);
+          peak = size - base;
+        } else peak = Math.max(peak, mine);
       }
       return out;
     },
