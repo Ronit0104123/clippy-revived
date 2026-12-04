@@ -12,6 +12,8 @@ export type Tip = HintResponse & {
   fix?: string;
   /** Where "more help" goes: always the first, gentlest hint. */
   next: { level: 1; label: string };
+  /** The card's heading, when "Here's what to look at" doesn't fit. */
+  title?: string;
 };
 
 const NEXT_HINT = { level: 1, label: 'Get a hint' } as const;
@@ -73,4 +75,32 @@ function words(found: CodeFinding, comment: string): Tip {
       };
     }
   }
+}
+
+/**
+ * LeetCode already says the code passed, so there is nothing to fix and no need to ask the AI.
+ * `total` is set after a submit ("93 / 93 testcases passed"); a run only checks the examples.
+ */
+export function passedTip(r: { passed: number | null; total: number | null }): Tip {
+  const next = { level: 1, label: 'Ask the AI anyway' } as const;
+  if (r.total !== null && r.passed === r.total) {
+    return {
+      title: 'Your code passed',
+      hint: `LeetCode ran your code on all ${r.total} tests and every one passed. It is correct.`,
+      steps: [
+        'Say in one or two sentences why it works. That is what sticks for next time.',
+        'Want more practice? Check the runtime and memory, and see if you can do better.',
+      ],
+      next,
+    };
+  }
+  return {
+    title: 'The examples pass',
+    hint: 'Your code passed the example tests. LeetCode has more tests it only runs when you submit.',
+    steps: [
+      'Before you submit, try one tricky input by hand: the smallest one, or one with repeats.',
+      'Then press Submit to run every test.',
+    ],
+    next,
+  };
 }

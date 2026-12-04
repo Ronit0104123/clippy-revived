@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HintResponse } from '../shared/messages';
+import { passedTip } from '../core/tips';
 import { createWidget, type HintCall, type WidgetHandlers } from './widget';
 
 const HINT: HintResponse = {
@@ -411,6 +412,31 @@ describe('ready-made tip', () => {
     expect(root.textContent).not.toContain(TIP.fix);
     expect(root.textContent).toContain('Nothing was sent');
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('passed code: its own title, marks the result, and asks the AI only on click', async () => {
+    const spot = vi.fn();
+    const request = vi.fn(async () => ({ ok: true as const, hint: HINT }));
+    const w = createWidget(root, {
+      spot,
+      onFeedback: vi.fn(),
+      consent: () => null,
+      getPreview: () => ({ text: CTX, code: CODE, truncated: false, redactions: 0 }),
+      request,
+      allow: async () => true,
+    });
+    const ok = document.createElement('span');
+    w.tip(passedTip({ passed: 93, total: 93 }), [], {
+      mark: { el: ok, label: 'All tests passed' },
+    });
+    await flush();
+    expect(title()).toBe('Your code passed');
+    expect(root.textContent).toContain('Nothing was sent');
+    expect(spot).toHaveBeenLastCalledWith({ mark: { el: ok, label: 'All tests passed' } });
+    expect(request).not.toHaveBeenCalled();
+    button('Ask the AI anyway').click();
+    await flush();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ level: 1 }));
   });
 
   it('shows the fix only on click, then offers a real hint', async () => {

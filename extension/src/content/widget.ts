@@ -514,10 +514,11 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   }
 
   // ---- A problem Clippy can see by itself: no request, so no consent needed ----
-  function tip(t: Tip, evidence: string[]) {
+  /** A ready-made card. `spot` marks something on the page in place of the hint's own line. */
+  function tip(t: Tip, evidence: string[], spot?: Spot) {
     reason = evidence.slice(0, 2).join(' · ');
     given = [];
-    showHint(t, 1, t);
+    showHint(t, 1, t, spot);
   }
 
   /** From a tip to a real hint. This is the first thing that leaves the browser. */
@@ -585,7 +586,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   }
 
   // ---- The hint ----
-  function showHint(hint: HintResponse, level: HintLevel, local?: Tip) {
+  function showHint(hint: HintResponse, level: HintLevel, local?: Tip, spot?: Spot) {
     current = hint;
     given = [...given, hint.hint].slice(-2);
     // Two things to try are enough for a nudge; later levels are asked for, so show them all.
@@ -597,7 +598,9 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
 
     show(
       frame({
-        title: LEVELS[level].name === 'Nudge' ? "Here's what to look at" : LEVELS[level].name,
+        title:
+          local?.title ??
+          (LEVELS[level].name === 'Nudge' ? "Here's what to look at" : LEVELS[level].name),
         sub: reason || undefined,
         ...(local ? {} : { level }),
         mini: 'Hint ready',
@@ -641,7 +644,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
       }),
     );
     const line = hint.line ?? Number(/\bline (\d{1,4})\b/i.exec(hint.hint)?.[1] ?? 0);
-    h.spot?.({ ...(line ? { line } : {}), ...(hint.quote ? { quote: hint.quote } : {}) });
+    h.spot?.(spot ?? { ...(line ? { line } : {}), ...(hint.quote ? { quote: hint.quote } : {}) });
     announce(`Hint: ${hint.hint}`);
   }
 

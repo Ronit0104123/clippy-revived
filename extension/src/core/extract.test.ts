@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { buildVideoContext, extractContext, extractedChars, fmtClock, numberCode } from './extract';
+import {
+  buildVideoContext,
+  extractContext,
+  extractedChars,
+  fmtClock,
+  findPassedRun,
+  numberCode,
+} from './extract';
 
 const visible = (el: Element) => !el.closest('[data-offscreen]');
 
@@ -163,7 +170,19 @@ describe('extractContext', () => {
     expect(r.text).not.toContain('[0,1]');
   });
 
-  it('has no run result before a failing run, or after a pass', () => {
+  it('sends a passing submit as the run result, apart from the page text', () => {
+    const doc = page(`
+      <div data-track-load="description_content"><p>Find the subarray sum.</p></div>
+      <div><div><span>Accepted</span></div><div>93 / 93 testcases passed</div><p>Runtime 45 ms</p></div>`);
+    const r = extractContext(doc, 'coding', { isVisible: visible });
+    expect(r.runResult).toBe('Accepted\n93 / 93 testcases passed\nRuntime 45 ms');
+    expect(r.text).not.toContain('Accepted');
+    expect(extractContext(doc, 'coding', { isVisible: visible, skipPass: true }).runResult).toBe(
+      undefined,
+    );
+  });
+
+  it('has no run result before any run, or for a bare "Accepted" label', () => {
     const none = extractContext(page('<p>Two Sum</p>'), 'coding', { isVisible: visible });
     expect(none.runResult).toBeUndefined();
     const passed = page('<p>Two Sum</p><div><p>Accepted</p><p>Runtime: 3 ms</p></div>');
@@ -217,6 +236,44 @@ describe('extractContext', () => {
     const doc = page(`<p>a   b</p><p>a b</p><p>c</p>`);
     const r = extractContext(doc, 'generic', { isVisible: visible });
     expect(r.text).toBe('Title: Two Sum\na b\nc');
+  });
+});
+
+describe('findPassedRun', () => {
+  const submitted = `<div><div><span>Accepted</span></div><div>93 / 93 testcases passed</div></div>`;
+  const ran = `<div><div><span>Accepted</span><span>Runtime: 0 ms</span></div>
+    <div>Case 1</div><div>Input</div><pre>[1,1,1]</pre><div>Output</div><pre>2</pre>
+    <div>Expected</div><pre>2</pre></div>`;
+
+  it('reads a submit that passed every test', () => {
+    const r = findPassedRun(page(submitted), visible);
+    expect(r).toMatchObject({ passed: 93, total: 93 });
+    expect(r?.status.textContent).toBe('Accepted');
+  });
+
+  it('reads a run that passed the examples, with no count', () => {
+    expect(findPassedRun(page(ran), visible)).toMatchObject({ passed: null, total: null });
+  });
+
+  it('ignores "Accepted" outside a result: counts, the statement, old submissions', () => {
+    const stats = `<div data-track-load="description_content"><p>Example 1:</p>
+      <p>Input: nums = [1]</p><p>Output: 1</p></div>
+      <div><div>Accepted</div><div>3.4M</div><div>Submissions</div><div>6.4M</div></div>`;
+    expect(findPassedRun(page(stats), visible)).toBeNull();
+    const list = `<ul><li><span>Accepted</span><span>Python3</span><span>45 ms</span></li></ul>`;
+    expect(findPassedRun(page(list), visible)).toBeNull();
+  });
+
+  it('gives way to a failure on screen, and ignores a hidden result', () => {
+    const fail = `<div><div>Wrong Answer</div><div>Input</div><pre>[1]</pre>
+      <div>Expected</div><pre>1</pre></div>`;
+    expect(findPassedRun(page(submitted + fail), visible)).toBeNull();
+    expect(findPassedRun(page(`<div data-offscreen>${submitted}</div>`), visible)).toBeNull();
+  });
+
+  it('does not count a partial pass', () => {
+    const odd = `<div><div><span>Accepted</span></div><div>90 / 93 testcases passed</div></div>`;
+    expect(findPassedRun(page(odd), visible)).toBeNull();
   });
 });
 

@@ -106,6 +106,20 @@ describe('spotlight', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('marks a page element with its label, and drops it once the element is gone', () => {
+    const ok = document.createElement('span');
+    ok.textContent = 'Accepted';
+    ok.getBoundingClientRect = () => rect(500, 320, 70, 20);
+    document.body.append(ok);
+    s.show({ mark: { el: ok, label: 'All tests passed' } });
+    expect(boxes('mark')).toHaveLength(1);
+    expect(boxes('mark')[0]!.style.left).toBe('494px');
+    expect(root.querySelector('.spot-label')?.textContent).toBe('All tests passed');
+    ok.remove();
+    vi.advanceTimersByTime(300);
+    expect(boxes('mark')).toHaveLength(0);
+  });
+
   it('leaves the page itself alone', () => {
     const before = document.querySelector('p')!.outerHTML;
     s.show({ line: 1, quote: 'contiguous subarray' });

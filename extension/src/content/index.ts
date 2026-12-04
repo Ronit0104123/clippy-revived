@@ -1,10 +1,15 @@
 import { classifyPage } from '../core/classifier';
 import { CONFIGS, createDetector, type Detector } from '../core/detector';
-import { buildVideoContext, extractContext } from '../core/extract';
+import {
+  buildVideoContext,
+  defaultIsVisible,
+  extractContext,
+  findPassedRun,
+} from '../core/extract';
 import { CUSTOM_MINUTES, problemSlug } from '../core/leetcode';
 import { blockedReason, effectiveScale } from '../core/prefs';
 import type { Signal } from '../core/signals';
-import { localTip } from '../core/tips';
+import { localTip, passedTip } from '../core/tips';
 import { isBuiltInSite } from '../shared/sites';
 import {
   type AskNowResult,
@@ -15,7 +20,7 @@ import {
 } from '../shared/messages';
 import { send } from '../shared/send';
 import { adoptCss, el } from '../ui/dom';
-import { startCollectors, type Collectors } from './collectors';
+import { codeNow, startCollectors, type Collectors } from './collectors';
 import { createHud, HUD_CSS } from './hud';
 import { createProblemTracker, pruneStaleProgress, type ProblemTracker } from './problem';
 import { probeDom } from './probes';
@@ -138,7 +143,9 @@ async function main() {
     consent: () => (status?.autoHints ? null : consentInfo()),
     onFeedback: (action) => void send({ type: 'feedback', action, pageType }).then(refreshStatus),
     getPreview: () =>
-      video ? buildVideoContext(video.info()) : extractContext(document, pageType),
+      video
+        ? buildVideoContext(video.info())
+        : extractContext(document, pageType, { skipPass: passedEarlier() }),
     allow: async () => {
       const r = await send({ type: 'setAutoHints', allowed: true });
       if (r.ok && r.status) status = r.status;
@@ -182,11 +189,29 @@ async function main() {
     ],
   });
 
+  /** LeetCode's result says the code passed, and the code is still what it judged. */
+  const passed = () => {
+    if (pageType !== 'coding') return null;
+    const run = findPassedRun(document, defaultIsVisible);
+    return run && !passedEarlier() ? run : null;
+  };
+  /** The result on screen is for code that has changed since. */
+  function passedEarlier() {
+    const judged = collectors?.judgedCode() ?? null;
+    return judged !== null && judged !== codeNow();
+  }
+
   /**
    * The user wants help: a ready-made tip if the code itself shows the problem (nothing is sent),
    * else a hint if this site is opted in, else the consent card. `code` says whether a tip fits.
    */
   const help = (evidence: string[], asked = false, code = false) => {
+    // Already accepted: say so and point at LeetCode's own result. No AI needed.
+    const pass = code ? passed() : null;
+    if (pass) {
+      const label = pass.total ? 'All tests passed' : 'Examples passed';
+      return widget.tip(passedTip(pass), evidence, { mark: { el: pass.status, label } });
+    }
     const found = code ? collectors?.codeFinding() : null;
     // Someone who asked while half way through a line wants a real hint, not a typo check.
     const half = asked && found?.finding.issue !== 'gibberish' && (found?.ms ?? 0) < ASKED_TIP_MS;

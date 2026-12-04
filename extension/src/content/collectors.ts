@@ -1,7 +1,7 @@
 import type { PageType } from '../shared/messages';
 import type { Signal } from '../core/signals';
 import { createCodeTracker } from '../core/code-health';
-import { readEditor, RUN_FAILURE_RE } from '../core/extract';
+import { readEditor, RUN_FAILURE_RE, RUN_PASS_RE } from '../core/extract';
 import { ACTIVE_WINDOW_MS } from '../core/leetcode';
 import { parserFor } from './parsers';
 import { EDITOR_SELECTOR } from './probes';
@@ -17,11 +17,18 @@ export type Collectors = {
   lastActivity(): number;
   /** What is wrong with the code right now, if anything (coding pages). */
   codeFinding(): ReturnType<ReturnType<typeof createCodeTracker>['finding']>;
+  /** The code as it was when Run or Submit was last pressed, so a result can be matched to it. */
+  judgedCode(): string | null;
 };
 type Emit = (s: Signal) => void;
 
-const PASS_RE = /^(Accepted)\b/;
 const CODE_CHECK_MS = 2_000;
+
+/** The editor's text, to tell whether the code changed. */
+export const codeNow = (doc: Document = document): string | null =>
+  readEditor(doc)
+    ?.lines.map((l) => l.text)
+    .join('\n') ?? null;
 
 /** Which button was pressed: LeetCode's test ids first, then the button's own text. */
 function runAction(target: EventTarget | null): 'run' | 'submit' | null {
@@ -58,15 +65,21 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
   let lastEdit = 0;
   let lastCheck = 0;
   let lastAction: 'run' | 'submit' | null = null;
+  let judged: string | null = null;
+  const judge = (action: 'run' | 'submit' | null) => {
+    if (!action) return;
+    lastAction = action;
+    judged = codeNow();
+  };
   const code = pageType === 'coding' ? createCodeTracker() : null;
   if (pageType === 'coding') {
     listen(document, 'click', (e) => {
-      lastAction = runAction(e.target) ?? lastAction;
+      judge(runAction(e.target));
     });
     listen(document, 'keydown', (e) => {
       // LeetCode shortcuts: Ctrl/Cmd+Enter submits, Ctrl/Cmd+' runs the samples.
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') lastAction = 'submit';
-      if ((e.metaKey || e.ctrlKey) && e.key === "'") lastAction = 'run';
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') judge('submit');
+      if ((e.metaKey || e.ctrlKey) && e.key === "'") judge('run');
       const inEditor = e.target instanceof Element && e.target.closest(EDITOR_SELECTOR);
       if (!inEditor) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
@@ -87,7 +100,7 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
           if (!text || text.length > 80 || Date.now() - lastResult < 1200) continue;
           const fail = RUN_FAILURE_RE.exec(text);
           if (fail) emit({ kind: 'failedRun', error: fail[1] });
-          else if (PASS_RE.test(text))
+          else if (RUN_PASS_RE.test(text))
             emit({ kind: 'progress', submitted: lastAction === 'submit' });
           else continue;
           lastResult = Date.now();
@@ -163,6 +176,7 @@ export function startCollectors(pageType: PageType, emit: Emit): Collectors {
     },
     lastActivity: () => lastActivity,
     codeFinding: () => code?.finding() ?? null,
+    judgedCode: () => judged,
   };
 }
 
