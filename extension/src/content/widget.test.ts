@@ -859,9 +859,9 @@ describe('ready-made tip', () => {
       onFeedback: vi.fn(),
       consent: () => null,
       getPreview: () => ({ text: CTX, code: CODE, truncated: false, redactions: 0 }),
-      chat: vi.fn(),
       request,
       allow: async () => true,
+      chat: vi.fn(),
     });
     const ok = document.createElement('span');
     w.tip(passedTip({ passed: 93, total: 93 }), [], {

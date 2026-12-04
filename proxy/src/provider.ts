@@ -277,6 +277,18 @@ export function openAISchema(codeMode: boolean) {
     : OPENAI_SCHEMA;
 }
 
+/**
+ * Newer models (GPT-5 and the o-series) think before answering. They take max_completion_tokens,
+ * which also covers that thinking, and they refuse a custom temperature. Older models get a
+ * plain output cap: chat replies run longer than hints.
+ */
+export function openAILimits(model: string, withCode: boolean, kind: 'hint' | 'chat' = 'hint') {
+  if (/^(gpt-5|o\d)/.test(model))
+    return { max_completion_tokens: withCode ? 6000 : 4000, reasoning_effort: 'low' };
+  if (kind === 'chat') return { temperature: 0.4, max_tokens: withCode ? 2200 : 900 };
+  return { temperature: 0.4, max_tokens: withCode ? 1800 : 600 };
+}
+
 const OPENAI_CHAT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -293,19 +305,6 @@ export function openAIChatSchema(codeMode: boolean) {
       }
     : OPENAI_CHAT_SCHEMA;
 }
-
-/**
- * Newer models (GPT-5 and the o-series) think before answering. They take max_completion_tokens,
- * which also covers that thinking, and they refuse a custom temperature. A chat reply gets a
- * little more room than a hint on the older models.
- */
-export function openAILimits(model: string, withCode: boolean, chat = false) {
-  if (/^(gpt-5|o\d)/.test(model))
-    return { max_completion_tokens: withCode ? 6000 : 4000, reasoning_effort: 'low' };
-  const max = chat ? (withCode ? 2200 : 900) : withCode ? 1800 : 600;
-  return { temperature: 0.4, max_tokens: max };
-}
-
 export class OpenAIProvider implements LLMProvider {
   constructor(
     private readonly apiKey: string,
@@ -317,7 +316,7 @@ export class OpenAIProvider implements LLMProvider {
   /** One chat-completions call. Returns the model's JSON text. Shared by hint and chat. */
   private async complete(
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-    config: { withCode: boolean; name: string; schema: object },
+    config: { limits: ReturnType<typeof openAILimits>; name: string; schema: object },
   ): Promise<string> {
     let res: Response;
     try {
@@ -327,7 +326,7 @@ export class OpenAIProvider implements LLMProvider {
         body: JSON.stringify({
           model: this.model,
           messages,
-          ...openAILimits(this.model, config.withCode, config.name === 'chat'),
+          ...config.limits,
           response_format: {
             type: 'json_schema',
             json_schema: { name: config.name, strict: true, schema: config.schema },
@@ -360,7 +359,7 @@ export class OpenAIProvider implements LLMProvider {
   async hint(req: ProxyRequest): Promise<HintResponse> {
     const codeMode = codeAllowedInReply(req);
     const content = await this.complete(buildMessages(req), {
-      withCode: codeMode,
+      limits: openAILimits(this.model, codeMode),
       name: 'hint',
       schema: openAISchema(codeMode),
     });
@@ -371,7 +370,7 @@ export class OpenAIProvider implements LLMProvider {
     const { system, turns } = buildChatMessages(req);
     const codeMode = req.allowCode === true;
     const content = await this.complete([{ role: 'system', content: system }, ...turns], {
-      withCode: codeMode,
+      limits: openAILimits(this.model, codeMode, 'chat'),
       name: 'chat',
       schema: openAIChatSchema(codeMode),
     });

@@ -830,6 +830,55 @@ describe('code mode', () => {
   });
 });
 
+describe('OpenAI request limits per model', () => {
+  it('newer models get a thinking budget and no temperature', () => {
+    for (const m of ['gpt-5.4-mini', 'gpt-5', 'o3']) {
+      const l = openAILimits(m, false);
+      expect(l).toEqual({ max_completion_tokens: 4000, reasoning_effort: 'low' });
+      expect(l).not.toHaveProperty('temperature');
+    }
+    expect(openAILimits('gpt-5.4-mini', true)).toMatchObject({ max_completion_tokens: 6000 });
+  });
+
+  it('older models keep temperature and max_tokens', () => {
+    expect(openAILimits('gpt-4o-mini', false)).toEqual({ temperature: 0.4, max_tokens: 600 });
+    expect(openAILimits('gpt-4o-mini', true)).toEqual({ temperature: 0.4, max_tokens: 1800 });
+  });
+
+  it('chat gets more room than a hint on older models, the same thinking budget on newer ones', () => {
+    expect(openAILimits('gpt-4o-mini', false, 'chat')).toEqual({
+      temperature: 0.4,
+      max_tokens: 900,
+    });
+    expect(openAILimits('gpt-4o-mini', true, 'chat')).toEqual({
+      temperature: 0.4,
+      max_tokens: 2200,
+    });
+    expect(openAILimits('gpt-5.4-mini', false, 'chat')).toEqual({
+      max_completion_tokens: 4000,
+      reasoning_effort: 'low',
+    });
+  });
+
+  it('OpenAI chat on a newer model sends max_completion_tokens and no temperature', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchFn = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({ reply: 'ok' }) } }],
+      });
+    });
+    const p = new OpenAIProvider('o', 'gpt-5.4-mini', fetchFn as unknown as typeof fetch);
+    await p.chat({
+      contextText: 'Title: Two Sum',
+      messages: [{ role: 'user', text: 'hi' }],
+    } as Parameters<OpenAIProvider['chat']>[0]);
+    expect(bodies[0]).toMatchObject({ max_completion_tokens: 4000, reasoning_effort: 'low' });
+    expect(bodies[0]).not.toHaveProperty('temperature');
+    expect(bodies[0]).not.toHaveProperty('max_tokens');
+  });
+});
+
 describe('chat', () => {
   const ask = 'what is wrong with my loop?';
   const chatBody = {
@@ -1425,21 +1474,5 @@ describe('chat', () => {
       await chatHandler({ log: (e) => entries.push(e) })(post(body));
       expect(entries).toEqual([{ id: 'req-1', status: 200, ms: 0, pageType: 'coding', level: 1 }]);
     });
-  });
-});
-
-describe('OpenAI request limits per model', () => {
-  it('newer models get a thinking budget and no temperature', () => {
-    for (const m of ['gpt-5.4-mini', 'gpt-5', 'o3']) {
-      const l = openAILimits(m, false);
-      expect(l).toEqual({ max_completion_tokens: 4000, reasoning_effort: 'low' });
-      expect(l).not.toHaveProperty('temperature');
-    }
-    expect(openAILimits('gpt-5.4-mini', true)).toMatchObject({ max_completion_tokens: 6000 });
-  });
-
-  it('older models keep temperature and max_tokens', () => {
-    expect(openAILimits('gpt-4o-mini', false)).toEqual({ temperature: 0.4, max_tokens: 600 });
-    expect(openAILimits('gpt-4o-mini', true)).toEqual({ temperature: 0.4, max_tokens: 1800 });
   });
 });
