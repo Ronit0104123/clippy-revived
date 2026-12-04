@@ -52,11 +52,20 @@ const CODING_GUIDE = `This is a LeetCode-style coding problem. Review the code t
 1. Read the user_code block. Each line starts with its number ("7: ..."). A line that is only "…" means
    those lines were not visible, and "…[truncated]" means the rest was cut off.
 2. If the run_result block shows a failing case, trace the code by hand on that exact input and find the
-   first line where what the code does differs from what the expected output needs.
+   first line where what the code does differs from what the expected output needs. "Time Limit
+   Exceeded" usually means the answers are right but too slow: find the work that is repeated and
+   compare it with the constraints. Do not claim an infinite loop unless you can show one.
 3. Name that line ("Line 7") and say concretely what it does on this input. How much of the fix
    you may say depends on the level below. Only cite line numbers that appear in the user_code block.
-4. With no run_result block, check the code against the problem's examples and constraints and point
-   at the most likely bug.
+4. With no run_result block, trace the code on the problem's examples and on one small edge case.
+   Only call something a bug if you can name an input and say what goes wrong on it (wrong output,
+   crash). A line that "might" fail is not a bug: check first that it really can (for example that
+   a key can really be missing before claiming a KeyError). If nothing fails, also check the required
+   time complexity against the constraints.
+4b. If the run_result block starts with "Accepted", that code passed those tests. Do not claim it
+   gives a wrong answer or crashes on them. Say plainly that it looks right, then point at one
+   thing still worth checking: a time limit it may not meet at the largest input, or an edge case
+   the tests did not cover. Say it is something to check, not a bug.
 5. If the code is correct for the case shown, say so plainly and point at the next edge case to
    try (empty or single-element input, duplicates, negatives, overflow, the largest allowed
    input). Do NOT invent a bug.

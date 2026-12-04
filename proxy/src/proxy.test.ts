@@ -267,6 +267,13 @@ describe('code-aware prompt', () => {
     expect(u).toMatch(/no code, only the starter template/);
   });
 
+  it('tells the model not to claim a bug in code that passed, or one it cannot show', () => {
+    const u = user();
+    expect(u).toMatch(/starts with "Accepted"[^]*Do not claim it\s+gives a wrong answer/);
+    expect(u).toMatch(/Only call something a bug if you can name an input/);
+    expect(u).toMatch(/Do not claim an infinite loop unless you can show one/);
+  });
+
   it('keeps the three levels, anchored on the line at every level', () => {
     expect(user({ level: 1 })).toMatch(/Level 1 of 3 \(nudge\)[^]*Do NOT name the algorithm/);
     expect(user({ level: 2 })).toMatch(/Level 2 of 3 \(approach\)[^]*name the technique/);
