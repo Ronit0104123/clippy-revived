@@ -16,7 +16,7 @@ Background service worker (MV3)
 
 Cloudflare Worker proxy
   caller check, per-IP rate limit (10/min), daily cap, keys in secrets, provider adapter
-    → Gemini, else OpenAI gpt-4o-mini
+    → Gemini, else OpenAI gpt-5.4-mini
     → { hint, steps, line?, quote?, code? }
 
 Widget renders the response via textContent only.

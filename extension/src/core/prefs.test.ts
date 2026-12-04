@@ -21,11 +21,21 @@ describe('parsePrefs', () => {
       scale: { coding: 1, article: 1, video: 1, generic: 1 },
       sensitivity: 1,
       practiceMode: 'practice',
+      customMinutes: 30,
+      showTimer: true,
       autoHosts: [],
       allowCode: false,
-      waitMinutes: null,
       display: 'popup',
     });
+  });
+
+  it('keeps a custom time from 5 to 60 minutes, else falls back to 30', () => {
+    expect(parsePrefs({ practiceMode: 'custom', customMinutes: 45 })).toMatchObject({
+      practiceMode: 'custom',
+      customMinutes: 45,
+    });
+    for (const bad of [4, 61, 12.5, '20', null])
+      expect(parsePrefs({ customMinutes: bad }).customMinutes).toBe(30);
   });
 
   describe('allowCode', () => {
@@ -57,35 +67,22 @@ describe('parsePrefs', () => {
     });
   });
 
-  describe('waitMinutes and display', () => {
-    it('are Automatic and popup for prefs stored before the settings existed', () => {
-      expect(parsePrefs({ enabled: true })).toMatchObject({ waitMinutes: null, display: 'popup' });
+  describe('display', () => {
+    it('is popup for prefs stored before the setting existed', () => {
+      expect(parsePrefs({ enabled: true }).display).toBe('popup');
     });
 
-    it('keep good values and fall back on corrupt ones without touching the rest', () => {
-      expect(parsePrefs({ waitMinutes: 10, display: 'side' })).toMatchObject({
-        waitMinutes: 10,
-        display: 'side',
-      });
-      for (const bad of [0, 500, 1.5, '5', -3]) {
-        expect(parsePrefs({ waitMinutes: bad, enabled: false })).toMatchObject({
-          waitMinutes: null,
-          enabled: false,
-        });
-      }
+    it('keeps a good value and falls back on a corrupt one without touching the rest', () => {
+      expect(parsePrefs({ display: 'side' }).display).toBe('side');
       expect(parsePrefs({ display: 'bogus', enabled: false })).toMatchObject({
         display: 'popup',
         enabled: false,
       });
     });
 
-    it('show up in the status the popup and page get', () => {
-      const p = { ...DEFAULT_PREFS, waitMinutes: 15, display: 'side' as const };
-      expect(statusFor(p, host, 0)).toMatchObject({ waitMinutes: 15, display: 'side' });
-      expect(statusFor(DEFAULT_PREFS, host, 0)).toMatchObject({
-        waitMinutes: null,
-        display: 'popup',
-      });
+    it('shows up in the status the popup and page get', () => {
+      expect(statusFor({ ...DEFAULT_PREFS, display: 'side' }, host, 0).display).toBe('side');
+      expect(statusFor(DEFAULT_PREFS, host, 0).display).toBe('popup');
     });
   });
 

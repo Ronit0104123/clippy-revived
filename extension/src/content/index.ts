@@ -1,10 +1,16 @@
 import { classifyPage } from '../core/classifier';
-import { createDetector, type Detector } from '../core/detector';
-import { buildVideoContext, extractContext } from '../core/extract';
-import { problemSlug } from '../core/leetcode';
+import { CONFIGS, createDetector, type Detector } from '../core/detector';
+import {
+  buildVideoContext,
+  defaultIsVisible,
+  extractContext,
+  findPassedRun,
+} from '../core/extract';
+import { CUSTOM_MINUTES, problemSlug } from '../core/leetcode';
 import { blockedReason, effectiveScale } from '../core/prefs';
 import type { Signal } from '../core/signals';
-import { localTip } from '../core/tips';
+import { localTip, passedTip } from '../core/tips';
+import { isBuiltInSite } from '../shared/sites';
 import {
   type AskNowResult,
   type ChatTurn,
@@ -17,7 +23,7 @@ import {
 } from '../shared/messages';
 import { send } from '../shared/send';
 import { adoptCss, el } from '../ui/dom';
-import { startCollectors, type Collectors } from './collectors';
+import { codeNow, startCollectors, type Collectors } from './collectors';
 import { createHud, HUD_CSS } from './hud';
 import { createProblemTracker, pruneStaleProgress, type ProblemTracker } from './problem';
 import { probeDom } from './probes';
@@ -39,6 +45,15 @@ import {
 
 const TICK_MS = 1000;
 
+/** False once the extension is reloaded or updated: this copy can no longer reach it. */
+const connected = () => {
+  try {
+    return Boolean(chrome.runtime?.id);
+  } catch {
+    return false;
+  }
+};
+
 const SENDS: Partial<Record<PageType, string[]>> = {
   coding: [
     'The problem statement',
@@ -59,8 +74,19 @@ const ASKED_TIP_MS = 8_000;
 const CODE_MODE_NOTE =
   'Code mode is on: a level 3 hint, or a chat reply, can include the full code';
 
+/** Set while a copy runs here, so the popup starting Clippy can't start a second one. */
+const RUNNING = '__clippyRunning';
+type Flag = { [RUNNING]?: boolean };
+
+/** Only LeetCode problems and YouTube videos. Elsewhere on those sites Clippy stays silent. */
+const helpsHere = () => isBuiltInSite(location.href);
+const pageTypeHere = () => (helpsHere() ? classifyPage(location.href, probeDom()) : 'generic');
+
 async function main() {
   if (chrome.extension.inIncognitoContext) return;
+  const flag = globalThis as Flag;
+  if (flag[RUNNING]) return;
+  flag[RUNNING] = true;
 
   let status: Status | null = null;
   let pageType: PageType = 'generic';
@@ -75,6 +101,19 @@ async function main() {
 
   const reason = () => (status ? blockedReason(status, Date.now()) : 'off');
   const mode = () => status?.practiceMode ?? 'practice';
+  /** When Clippy will ask at the latest: the custom time, or the budget's "well past" point. */
+  const sideTimer = (pr: ProblemTracker) => {
+    const t = time(pr);
+    const over =
+      (CONFIGS.coding.time?.overRatio ?? 1) * (status ? effectiveScale(status, 'coding') : 1);
+    return {
+      spentMs: pr.get().activeMs,
+      askAtMs: t.exact ? t.budgetMs : t.budgetMs * over,
+      exact: t.exact,
+    };
+  };
+  const time = (pr: ProblemTracker) =>
+    pr.timing(mode(), status?.customMinutes ?? CUSTOM_MINUTES.default);
 
   const emit = (signal: Signal) => {
     if (reason()) return; // off / snoozed / suppressed: collect nothing
@@ -89,26 +128,18 @@ async function main() {
     }
   };
 
-  /** Minutes the user chose to wait before being offered help, in ms; null = from difficulty. */
-  const chosenWaitMs = () => (status?.waitMinutes ? status.waitMinutes * 60_000 : null);
-  const budget = () => chosenWaitMs() ?? problem?.budget(mode()) ?? 0;
-
-  const applySettings = () => {
-    if (!status) return;
-    detector.setScale(effectiveScale(status, pageType));
-    detector.setWait(chosenWaitMs());
-  };
+  const applyScale = () => status && detector.setScale(effectiveScale(status, pageType));
 
   const setup = async (type: PageType) => {
     collectors?.stop();
     pageType = type;
     detector = createDetector(type);
-    applySettings();
+    applyScale();
     recent.length = 0;
     const slug = type === 'coding' ? problemSlug(location.href) : null;
     problem = slug ? await createProblemTracker(slug) : null;
     video = type === 'video' ? createVideoTracker() : null;
-    collectors = startCollectors(type, emit);
+    collectors = helpsHere() ? startCollectors(type, emit) : null;
   };
 
   // One closed shadow root holds both the card and the debug overlay.
@@ -118,6 +149,15 @@ async function main() {
   document.documentElement.append(host);
 
   const spotlight = createSpotlight(root);
+  /** The hint service only hears practice or interview; a custom time is a practice style. */
+  const hintMode = () => (mode() === 'interview' ? 'interview' : 'practice');
+
+  /** What would be read from the page right now: the exact text a hint or chat message carries. */
+  const preview = () =>
+    video
+      ? buildVideoContext(video.info())
+      : extractContext(document, pageType, { skipPass: passedEarlier() });
+
   async function hintCall({
     level,
     contextText,
@@ -143,7 +183,7 @@ async function main() {
                 difficulty: p.difficulty,
                 minutes: Math.floor(p.activeMs / 60_000),
                 failedRuns: p.failedRuns,
-                practiceMode: mode(),
+                practiceMode: hintMode(),
               },
             }
           : {}),
@@ -177,7 +217,7 @@ async function main() {
                 difficulty: p.difficulty,
                 minutes: Math.floor(p.activeMs / 60_000),
                 failedRuns: p.failedRuns,
-                practiceMode: mode(),
+                practiceMode: hintMode(),
               },
             }
           : {}),
@@ -194,8 +234,7 @@ async function main() {
     onAsk: () => askNow(),
     consent: () => (status?.autoHints ? null : consentInfo()),
     onFeedback: (action) => void send({ type: 'feedback', action, pageType }).then(refreshStatus),
-    getPreview: () =>
-      video ? buildVideoContext(video.info()) : extractContext(document, pageType),
+    getPreview: preview,
     chat: chatCall,
     allow: async () => {
       const r = await send({ type: 'setAutoHints', allowed: true });
@@ -213,11 +252,29 @@ async function main() {
     ],
   });
 
+  /** LeetCode's result says the code passed, and the code is still what it judged. */
+  const passed = () => {
+    if (pageType !== 'coding') return null;
+    const run = findPassedRun(document, defaultIsVisible);
+    return run && !passedEarlier() ? run : null;
+  };
+  /** The result on screen is for code that has changed since. */
+  function passedEarlier() {
+    const judged = collectors?.judgedCode() ?? null;
+    return judged !== null && judged !== codeNow();
+  }
+
   /**
    * The user wants help: a ready-made tip if the code itself shows the problem (nothing is sent),
    * else a hint if this site is opted in, else the consent card. `code` says whether a tip fits.
    */
   const help = (evidence: string[], asked = false, code = false) => {
+    // Already accepted: say so and point at LeetCode's own result. No AI needed.
+    const pass = code ? passed() : null;
+    if (pass) {
+      const label = pass.total ? 'All tests passed' : 'Examples passed';
+      return widget.tip(passedTip(pass), evidence, { mark: { el: pass.status, label } });
+    }
     const found = code ? collectors?.codeFinding() : null;
     // Someone who asked while half way through a line wants a real hint, not a typo check.
     const half = asked && found?.finding.issue !== 'gibberish' && (found?.ms ?? 0) < ASKED_TIP_MS;
@@ -244,6 +301,7 @@ async function main() {
   function askNow(): AskNowResult {
     const blocked = reason();
     if (blocked) return { ok: false, reason: blocked };
+    if (!helpsHere()) return { ok: false, reason: 'no_page' };
     if (widget.isOpen()) return { ok: false, reason: 'busy' };
     const now = Date.now();
     const ev = detector.evaluate(now);
@@ -281,7 +339,7 @@ async function main() {
     if (reason()) return { ok: false, error: 'not allowed' };
     if (pageType !== 'coding') return { ok: false, error: 'bad_response' };
     if (!status?.autoHints) return { ok: false, error: 'no_consent' };
-    const ex = extractContext(document, pageType);
+    const ex = preview();
     return chatCall({
       messages,
       contextText: ex.text,
@@ -298,7 +356,7 @@ async function main() {
   async function hintForPanel(level: HintLevel, previous: string[]): Promise<HintCall> {
     if (reason()) return { ok: false, error: 'not allowed' };
     if (!status?.autoHints) return { ok: false, error: 'no_consent' };
-    const ex = video ? buildVideoContext(video.info()) : extractContext(document, pageType);
+    const ex = preview();
     const res = await hintCall({
       level,
       contextText: ex.text,
@@ -331,12 +389,12 @@ async function main() {
     const r = await send({ type: 'getStatus' });
     if (r.ok && r.status) {
       status = r.status;
-      applySettings();
+      applyScale();
     }
   }
 
   await refreshStatus();
-  await setup(classifyPage(location.href, probeDom()));
+  await setup(pageTypeHere());
   void pruneStaleProgress();
 
   // Settings changes from the popup apply immediately, no reload needed.
@@ -387,7 +445,7 @@ async function main() {
             slug: p.slug,
             difficulty: p.difficulty,
             activeMs: p.activeMs,
-            budgetMs: budget(),
+            budgetMs: problem ? time(problem).budgetMs : 0,
             failedRuns: p.failedRuns,
             solved: p.solved,
           }
@@ -405,14 +463,23 @@ async function main() {
   });
 
   let busy = false;
-  setInterval(() => {
+  const timer = setInterval(() => {
+    // After a reload the new copy takes over. This old one removes itself and stops quietly.
+    if (!connected()) {
+      clearInterval(timer);
+      collectors?.stop();
+      spotlight.hide();
+      host.remove();
+      flag[RUNNING] = false;
+      return;
+    }
     if (busy) return; // a setup() is still loading progress
     const now = Date.now();
     ticks++;
 
     // SPA navigation (LeetCode switches problems without reloading) or a
     // late-loading editor: re-classify and start fresh for the new problem.
-    const type = classifyPage(location.href, probeDom());
+    const type = pageTypeHere();
     if (location.href !== url || (ticks % 5 === 0 && type !== pageType)) {
       const slugChanged = problemSlug(location.href) !== problemSlug(url);
       url = location.href;
@@ -425,7 +492,7 @@ async function main() {
       }
     }
 
-    const blocked = reason();
+    const blocked = reason() ?? (helpsHere() ? null : 'off');
     if (!blocked) collectors?.tick(now); // off or snoozed: don't even look
     if (!blocked) video?.tick();
     if (problem && !blocked && collectors) {
@@ -434,11 +501,15 @@ async function main() {
         document.visibilityState === 'visible',
         collectors.lastActivity(),
       );
-      emit({ kind: 'timeOnTask', ms: p.activeMs, budgetMs: budget() });
+      const t = time(problem);
+      emit({ kind: 'timeOnTask', ms: p.activeMs, budgetMs: t.budgetMs, exact: t.exact });
     }
 
     widget.setLauncher(!blocked && (pageType === 'coding' || pageType === 'video'));
     const solved = problem?.get().solved ?? false;
+    widget.setTimer(
+      !blocked && !solved && problem && status?.showTimer !== false ? sideTimer(problem) : null,
+    );
     if (widget.isAsking() && (blocked || solved)) widget.close();
     if (!blocked && !solved && !widget.isOpen() && detector.shouldPrompt(now)) {
       const ev = detector.evaluate(now);
@@ -449,7 +520,7 @@ async function main() {
     }
 
     renderHud(
-      status?.debug
+      status?.debug && helpsHere()
         ? {
             pageType,
             reason: blocked,

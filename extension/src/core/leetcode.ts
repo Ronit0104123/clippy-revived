@@ -6,6 +6,10 @@ import { z } from 'zod';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type PracticeMode = 'practice' | 'interview';
+/** How the time is set: one of the presets, or one time of the user's own for every problem. */
+export type PracticeStyle = PracticeMode | 'custom';
+
+export const CUSTOM_MINUTES = { min: 5, max: 60, default: 30 } as const;
 
 export const BUDGET_MIN: Record<PracticeMode, Record<Difficulty, number>> = {
   practice: { easy: 20, medium: 35, hard: 50 },
@@ -16,6 +20,16 @@ export const DEFAULT_DIFFICULTY: Difficulty = 'medium';
 
 export function budgetMs(mode: PracticeMode, difficulty: Difficulty | null): number {
   return BUDGET_MIN[mode][difficulty ?? DEFAULT_DIFFICULTY] * 60_000;
+}
+
+/** The time to measure against, and whether it is the user's own (asks exactly then). */
+export function timing(
+  style: PracticeStyle,
+  difficulty: Difficulty | null,
+  customMinutes: number,
+): { budgetMs: number; exact: boolean } {
+  if (style === 'custom') return { budgetMs: customMinutes * 60_000, exact: true };
+  return { budgetMs: budgetMs(style, difficulty), exact: false };
 }
 
 export function parseDifficulty(text: string | null | undefined): Difficulty | null {

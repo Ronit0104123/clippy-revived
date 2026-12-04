@@ -1,5 +1,5 @@
-import { blockedReason, WAIT_OPTIONS } from '../core/prefs';
-import type { PracticeMode } from '../core/leetcode';
+import { blockedReason } from '../core/prefs';
+import { CUSTOM_MINUTES, type PracticeStyle } from '../core/leetcode';
 import type {
   AskNowResult,
   ChatTurn,
@@ -43,6 +43,8 @@ export type PopupApi = {
   /** "Got it", "Not helpful" and the like, passed on to the page. */
   hintFeedback?: (tabId: number, action: FeedbackAction) => Promise<void>;
   reloadTab: (tabId: number) => Promise<void>;
+  /** Add Clippy to a tab that has none yet. False if Chrome refused. */
+  startTab: (tabId: number) => Promise<boolean>;
   now: () => number;
   version: string;
   /** 'side' = the Chrome side panel: it stays open and follows the active tab. */
@@ -70,7 +72,7 @@ type ProxyCheck =
 const SENSITIVITY = ['Less often', 'Balanced', 'More often'] as const;
 const LEVEL_LABEL = { 1: 'Nudge', 2: 'Approach', 3: 'Walkthrough' } as const;
 const DIFFICULTY_LABEL = { easy: 'Easy', medium: 'Medium', hard: 'Hard' } as const;
-const PRACTICE: Array<[PracticeMode, string, string]> = [
+const PRACTICE: Array<[PracticeStyle, string, string]> = [
   [
     'practice',
     'Practice',
@@ -78,8 +80,13 @@ const PRACTICE: Array<[PracticeMode, string, string]> = [
   ],
   [
     'interview',
-    'Interview pace',
+    'Interview',
     'Timed like a real interview: 15 / 25 / 40 min, with shorter, Socratic hints.',
+  ],
+  [
+    'custom',
+    'Custom',
+    'Clippy asks if you want help after this many minutes on any problem, whatever its difficulty. It asks sooner only if runs keep failing or the code is clearly broken.',
   ],
 ];
 const DISPLAY: Array<['popup' | 'side', string]> = [
@@ -130,6 +137,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   let hintError: string | null = null;
   let hintGiven: string[] = [];
   let hintSession = 0;
+  let starting: 'no' | 'trying' | 'failed' = 'no';
 
   const time = (ms: number) =>
     new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -584,6 +592,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         asleep: true,
         action: main('Turn on here', 'turn-on-here', () => void setSite(true)),
       };
+    if (!tab && starting === 'trying') return { title: 'Starting Clippy on this page…' };
     if (!tab)
       return {
         title: 'Reload to start',
@@ -806,7 +815,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     const practice = el(
       'div',
       {
-        class: 'segmented two',
+        class: 'segmented',
         attrs: { role: 'radiogroup', 'aria-labelledby': 'practice-label' },
       },
       PRACTICE.map(([value, label]) => {
@@ -849,18 +858,6 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
           return el('label', { attrs: { for: id } }, [input, el('span', { text: label })]);
         }),
       );
-    const waitOptions: Array<[number | null, string]> = [
-      [null, 'Auto'],
-      ...WAIT_OPTIONS.map((m): [number, string] => [m, String(m)]),
-    ];
-    const wait = radios(
-      'wait',
-      'wait-label',
-      waitOptions,
-      s.waitMinutes,
-      (minutes) => void act({ type: 'setWaitMinutes', minutes }),
-      'six',
-    );
     const display = radios(
       'display',
       'display-label',
@@ -869,6 +866,36 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       (d) => void act({ type: 'setDisplay', display: d }),
       'two',
     );
+    const minutes = el('input', {
+      attrs: {
+        type: 'number',
+        id: 'custom-minutes',
+        min: String(CUSTOM_MINUTES.min),
+        max: String(CUSTOM_MINUTES.max),
+        step: '5',
+        inputmode: 'numeric',
+        value: String(s.customMinutes),
+        'data-focus': 'custom-minutes',
+      },
+    });
+    minutes.addEventListener('change', () => {
+      const n = Math.round(Number(minutes.value));
+      if (!Number.isFinite(n) || minutes.value.trim() === '') {
+        minutes.value = String(s.customMinutes);
+        return;
+      }
+      const clamped = Math.min(CUSTOM_MINUTES.max, Math.max(CUSTOM_MINUTES.min, n));
+      minutes.value = String(clamped);
+      void act({ type: 'setCustomMinutes', minutes: clamped });
+    });
+    const custom =
+      s.practiceMode === 'custom'
+        ? el('div', { class: 'minutes' }, [
+            el('label', { text: 'Ask after', attrs: { for: 'custom-minutes' } }),
+            minutes,
+            el('span', { text: 'min' }),
+          ])
+        : null;
 
     const advanced = el('details', { class: 'advanced' }, [
       el('summary', { text: 'Advanced', attrs: { 'data-focus': 'advanced' } }),
@@ -915,24 +942,32 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         'LeetCode practice style',
         [
           practice,
+          custom,
           el('p', { class: 'hint', text: PRACTICE.find(([v]) => v === s.practiceMode)?.[2] ?? '' }),
         ],
         'practice-label',
       ),
-      section(
-        'Wait before offering help (minutes)',
-        [
-          wait,
-          el('p', {
-            class: 'hint',
-            text:
-              s.waitMinutes === null
-                ? "Based on the problem's difficulty."
-                : `Clippy offers help after ${s.waitMinutes} minutes on a problem. Clearly wrong code or repeated failed runs can still bring it up sooner. Dismissing a hint pauses it for 10 minutes.`,
+      section(null, [
+        el('div', { class: 'item flat' }, [
+          el('div', { class: 'item-text' }, [
+            el('label', {
+              class: 'title',
+              text: 'Show time on the side button',
+              attrs: { for: 'show-timer' },
+            }),
+          ]),
+          toggle({
+            id: 'show-timer',
+            label: 'Show time on the side button',
+            checked: s.showTimer,
+            onChange: (v) => void act({ type: 'setShowTimer', on: v }),
           }),
-        ],
-        'wait-label',
-      ),
+        ]),
+        el('p', {
+          class: 'hint',
+          text: 'Minutes spent, and a bar that fills up until Clippy asks. Hover it for details.',
+        }),
+      ]),
       section(null, [
         el('div', { class: 'item flat' }, [
           el('div', { class: 'item-text' }, [
@@ -1169,6 +1204,22 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   async function init() {
     render();
     await loadTab();
+    render();
+    if (!tab && kind === 'builtin' && tabId !== undefined) await start(tabId);
+  }
+
+  /** The page was open before Clippy: add it now instead of asking for a reload. */
+  async function start(id: number) {
+    starting = 'trying';
+    render();
+    if (await api.startTab(id)) {
+      for (let i = 0; i < 20 && !tab; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        tab = await api.tabState(id);
+      }
+    }
+    starting = tab ? 'no' : 'failed';
+    lastTabSig = JSON.stringify(tab);
     render();
   }
 

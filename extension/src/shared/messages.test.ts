@@ -33,8 +33,6 @@ describe('MessageSchema', () => {
     { type: 'feedback', action: 'snooze', pageType: 'coding' },
     { type: 'setSuppressed', host: 'a.com', suppressed: true },
     { type: 'setAllowCode', allowed: true },
-    { type: 'setWaitMinutes', minutes: 10 },
-    { type: 'setWaitMinutes', minutes: null },
     { type: 'setDisplay', display: 'side' },
   ])('accepts $type', (msg) => {
     expect(MessageSchema.safeParse(msg).success).toBe(true);
@@ -126,11 +124,6 @@ describe('HintRequestSchema', () => {
     for (const allowed of ['true', 1, undefined])
       expect(MessageSchema.safeParse({ type: 'setAllowCode', allowed }).success).toBe(false);
     expect(MessageSchema.safeParse({ type: 'setAllowCode' }).success).toBe(false);
-  });
-
-  it('setWaitMinutes needs a whole number from 1 to 120, or null', () => {
-    for (const minutes of [0, 121, 1.5, '5', undefined, NaN])
-      expect(MessageSchema.safeParse({ type: 'setWaitMinutes', minutes }).success).toBe(false);
   });
 
   it('setDisplay only knows popup and side', () => {

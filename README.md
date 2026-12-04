@@ -22,10 +22,7 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
    active time on the problem, and scores them against a budget for the problem's
    difficulty (Easy / Medium / Hard; see [docs/leetcode-budgets.md](docs/leetcode-budgets.md)).
    Clippy reads your code as text, the whole file and not only the lines on screen, never a
-   screenshot. Nothing leaves your machine at this stage. If you'd rather pick the pace yourself, set
-   _Settings → Wait before offering help_ (5, 10, 15, 20 or 30 minutes); Automatic keeps the
-   difficulty-based budget. Clearly wrong code or repeated failed runs can still bring Clippy
-   up sooner.
+   screenshot. Nothing leaves your machine at this stage.
 2. **One opt-in per site.** The first time you're stuck on a site, Clippy shows what it
    would send (with the exact text one click away) and asks you to turn hints on there.
    The opt-in is stored in the background, and requests from sites without it are refused.
@@ -140,7 +137,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and 
 | `scripting` | Inject the context extractor on sites the user opted in to                                  |
 | `sidePanel` | Lets the user choose a persistent side panel instead of the popup; it grants no site access |
 
-| Content-script matches | `leetcode.com/problems/*`, `youtube.com/watch*` (and `localhost` for development) — detection must run before any click, which `activeTab` can't do |
+| Content-script matches | `leetcode.com/*`, `www.youtube.com/*` (and `localhost` for development). Detection must run before any click, which `activeTab` can't do. Both sites open a problem or video without loading a new page, so the script loads site-wide but only acts on `leetcode.com/problems/*` and `youtube.com/watch*` |
 
 No broad host permissions granted at install. No `tabs`, no history access. Incognito
 is disabled in the manifest.

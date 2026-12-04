@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HintResponse } from '../shared/messages';
+import { passedTip } from '../core/tips';
 import {
   type ChatCall,
   type ChatReq,
@@ -800,6 +801,25 @@ describe('lighting up the page', () => {
   });
 });
 
+describe('side button timer', () => {
+  it('shows minutes, fills toward the ask time, and explains itself on hover', () => {
+    const { w } = setup();
+    w.setLauncher(true);
+    w.setTimer({ spentMs: 5 * 60_000 + 30_000, askAtMs: 15 * 60_000, exact: true });
+    const b = root.querySelector<HTMLButtonElement>('.launcher')!;
+    expect(b.classList.contains('timed')).toBe(true);
+    expect(b.querySelector('.time')!.textContent).toBe('5m');
+    expect(b.querySelector<HTMLElement>('.fill')!.style.getPropertyValue('--p')).toBe('0.367');
+    expect(b.title).toBe('Ask Clippy. 5 of 15 min on this problem. Clippy asks at 15 min.');
+    w.setTimer({ spentMs: 40 * 60_000, askAtMs: 22.5 * 60_000, exact: false });
+    expect(b.querySelector<HTMLElement>('.fill')!.style.getPropertyValue('--p')).toBe('1.000');
+    expect(b.title).toMatch(/asks by 23 min/);
+    w.setTimer(null);
+    expect(b.classList.contains('timed')).toBe(false);
+    expect(b.getAttribute('aria-label')).toBe('Ask Clippy');
+  });
+});
+
 describe('ready-made tip', () => {
   const TIP = {
     hint: "Line 3 doesn't look like code yet.",
@@ -829,6 +849,32 @@ describe('ready-made tip', () => {
     expect(root.textContent).not.toContain(TIP.fix);
     expect(root.textContent).toContain('Nothing was sent');
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('passed code: its own title, marks the result, and asks the AI only on click', async () => {
+    const spot = vi.fn();
+    const request = vi.fn(async () => ({ ok: true as const, hint: HINT }));
+    const w = createWidget(root, {
+      spot,
+      onFeedback: vi.fn(),
+      consent: () => null,
+      getPreview: () => ({ text: CTX, code: CODE, truncated: false, redactions: 0 }),
+      chat: vi.fn(),
+      request,
+      allow: async () => true,
+    });
+    const ok = document.createElement('span');
+    w.tip(passedTip({ passed: 93, total: 93 }), [], {
+      mark: { el: ok, label: 'All tests passed' },
+    });
+    await flush();
+    expect(title()).toBe('Your code passed');
+    expect(root.textContent).toContain('Nothing was sent');
+    expect(spot).toHaveBeenLastCalledWith({ mark: { el: ok, label: 'All tests passed' } });
+    expect(request).not.toHaveBeenCalled();
+    button('Ask the AI anyway').click();
+    await flush();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ level: 1 }));
   });
 
   it('shows the fix only on click, then offers a real hint', async () => {

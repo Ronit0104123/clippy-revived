@@ -11,6 +11,7 @@ import {
   ProviderError,
   selectProvider,
   type LLMProvider,
+  openAILimits,
 } from './provider';
 import { bindingLimiter, createRateLimiter } from './ratelimit';
 
@@ -274,6 +275,13 @@ describe('code-aware prompt', () => {
     expect(u).toMatch(/no code, only the starter template/);
   });
 
+  it('tells the model not to claim a bug in code that passed, or one it cannot show', () => {
+    const u = user();
+    expect(u).toMatch(/starts with "Accepted"[^]*Do not claim it\s+gives a wrong answer/);
+    expect(u).toMatch(/Only call something a bug if you can name an input/);
+    expect(u).toMatch(/Do not claim an infinite loop unless you can show one/);
+  });
+
   it('keeps the three levels, anchored on the line at every level', () => {
     expect(user({ level: 1 })).toMatch(/Level 1 of 3 \(nudge\)[^]*Do NOT name the algorithm/);
     expect(user({ level: 2 })).toMatch(/Level 2 of 3 \(approach\)[^]*name the technique/);
@@ -534,7 +542,7 @@ describe('provider router', () => {
     expect(url).toContain('/models/gemini-3.5-flash:generateContent');
   });
 
-  it('OpenAI model: OPENAI_MODEL, then MODEL, then gpt-4o-mini', async () => {
+  it('OpenAI model: OPENAI_MODEL, then MODEL, then gpt-5.4-mini', async () => {
     const bodies: string[] = [];
     const fetchFn = vi.fn(async (_u: unknown, init?: RequestInit) => {
       bodies.push(String(init?.body));
@@ -550,7 +558,7 @@ describe('provider router', () => {
     expect(bodies.map((b) => JSON.parse(b).model)).toEqual([
       'gpt-4.1-mini',
       'gpt-4o',
-      'gpt-4o-mini',
+      'gpt-5.4-mini',
     ]);
   });
 
@@ -1417,5 +1425,21 @@ describe('chat', () => {
       await chatHandler({ log: (e) => entries.push(e) })(post(body));
       expect(entries).toEqual([{ id: 'req-1', status: 200, ms: 0, pageType: 'coding', level: 1 }]);
     });
+  });
+});
+
+describe('OpenAI request limits per model', () => {
+  it('newer models get a thinking budget and no temperature', () => {
+    for (const m of ['gpt-5.4-mini', 'gpt-5', 'o3']) {
+      const l = openAILimits(m, false);
+      expect(l).toEqual({ max_completion_tokens: 4000, reasoning_effort: 'low' });
+      expect(l).not.toHaveProperty('temperature');
+    }
+    expect(openAILimits('gpt-5.4-mini', true)).toMatchObject({ max_completion_tokens: 6000 });
+  });
+
+  it('older models keep temperature and max_tokens', () => {
+    expect(openAILimits('gpt-4o-mini', false)).toEqual({ temperature: 0.4, max_tokens: 600 });
+    expect(openAILimits('gpt-4o-mini', true)).toEqual({ temperature: 0.4, max_tokens: 1800 });
   });
 });

@@ -60,10 +60,7 @@ proxy/src/     The Worker: request validation, caller check, limits, prompt, rou
    On YouTube, `content/video.ts` instead remembers which part you keep rewinding and
    buffers on-screen captions in memory.
 4. Every second, signals go into `core/detector.ts`, which scores them against the
-   time budget for that difficulty (`core/leetcode.ts`). If the user chose a **wait**
-   (`prefs.waitMinutes`, popup only), `content/index.ts` passes it to `detector.setWait()` and
-   uses it as the budget everywhere: the detector is quiet before it unless the code is going
-   the wrong way (or is off track), and treats reaching it as enough. `null` = Automatic.
+   time budget for that difficulty (`core/leetcode.ts`).
 5. When `detector.shouldPrompt()` is true, `content/index.ts` calls `suggest()`, which only asks:
    - site opted in, or the code itself shows the problem → `widget.ask()`: "Stuck? Want a hint?"
      It takes no focus, so typing can't answer it.
@@ -183,8 +180,7 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
   replies all go through zod.
 - **Never render page or model text as HTML.** Use `el()` from `ui/dom.ts`, which only
   sets `textContent`.
-- **A page can't change the wait or the display.** `setWaitMinutes` and `setDisplay` are
-  popup-only in `ALLOWED_SENDERS`, and `waitMinutes` is a whole number from 1 to 120 or null.
+- **A page can't change how Clippy opens.** `setDisplay` is popup-only in `ALLOWED_SENDERS`.
 - **Side panel = same page, different frame.** `prefs.display` is `'popup'` or `'side'`.
   `background/index.ts` `applyDisplay()` (on start-up, install and any change to `prefs`)
   either clears the action popup and makes the icon open the side panel, or restores both. The

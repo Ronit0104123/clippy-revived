@@ -563,32 +563,7 @@ describe('chat flow', () => {
   });
 });
 
-describe('the wait and display settings', () => {
-  it('only the popup can change the wait, and it is saved', async () => {
-    const { d, box } = deps();
-    const msg = { type: 'setWaitMinutes', minutes: 10 } as const;
-    expect(await handleMessage(msg, content, d)).toEqual({
-      ok: false,
-      error: 'sender not allowed',
-    });
-    expect(box.prefs.waitMinutes).toBeNull();
-
-    const r = await handleMessage(msg, popup, d);
-    expect(r.ok && r.status?.waitMinutes).toBe(10);
-    expect(box.prefs.waitMinutes).toBe(10);
-    await handleMessage({ type: 'setWaitMinutes', minutes: null }, popup, d);
-    expect(box.prefs.waitMinutes).toBeNull();
-  });
-
-  it('rejects a wait outside 1 to 120 minutes', async () => {
-    const { d, box } = deps();
-    for (const minutes of [0, 121, 1.5, '5']) {
-      const r = await handleMessage({ type: 'setWaitMinutes', minutes }, popup, d);
-      expect(r.ok).toBe(false);
-    }
-    expect(box.saves).toBe(0);
-  });
-
+describe('the display setting', () => {
   it('only the popup can change how Clippy opens, and it is saved', async () => {
     const { d, box } = deps();
     const msg = { type: 'setDisplay', display: 'side' } as const;
@@ -608,8 +583,7 @@ describe('the wait and display settings', () => {
 
   it('keeps the rest of the settings when one changes', async () => {
     const { d, box } = deps({ allowCode: true });
-    await handleMessage({ type: 'setWaitMinutes', minutes: 5 }, popup, d);
     await handleMessage({ type: 'setDisplay', display: 'side' }, popup, d);
-    expect(box.prefs).toMatchObject({ allowCode: true, waitMinutes: 5, display: 'side' });
+    expect(box.prefs).toMatchObject({ allowCode: true, display: 'side' });
   });
 });

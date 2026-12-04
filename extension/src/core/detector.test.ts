@@ -305,6 +305,41 @@ describe('a signal stamped just after the tick started', () => {
   });
 });
 
+describe('a custom time picked by the user', () => {
+  const run = (
+    minutes: number,
+    extra: (d: ReturnType<typeof createDetector>, now: number) => void,
+  ) => {
+    const d = createDetector('coding');
+    const t0 = 1_000_000;
+    for (let s = 0; s <= minutes * 60 + 60; s += 1) {
+      const now = t0 + s * 1000;
+      extra(d, now);
+      d.push({ kind: 'timeOnTask', ms: s * 1000, budgetMs: minutes * 60_000, exact: true }, now);
+      if (d.shouldPrompt(now)) return s;
+    }
+    return null;
+  };
+
+  it('asks right when that time is reached, not before, even while idle', () => {
+    const at = run(10, (d, now) => d.push({ kind: 'idle', ms: 5 * 60_000 }, now));
+    expect(at).toBeGreaterThanOrEqual(600);
+    expect(at).toBeLessThanOrEqual(612);
+  });
+
+  it('still asks sooner when runs keep failing', () => {
+    let fails = 0;
+    const at = run(30, (d, now) => {
+      if (fails < 3 && (now / 1000) % 60 === 0) {
+        fails++;
+        d.push({ kind: 'failedRun' }, now);
+      }
+    });
+    expect(at).not.toBeNull();
+    expect(at!).toBeLessThan(30 * 60);
+  });
+});
+
 describe('detector: wrong direction', () => {
   const time = (ms: number) => ({ kind: 'timeOnTask' as const, ms, budgetMs: 35 * MIN });
 
@@ -365,77 +400,5 @@ describe('detector: wrong direction', () => {
       d.push({ kind: 'offTrack', issue: null, ms: 0 }, t);
       expect(d.shouldPrompt(t)).toBe(false);
     }
-  });
-});
-
-describe('detector: a wait the user chose', () => {
-  const time = (ms: number) => ({ kind: 'timeOnTask' as const, ms, budgetMs: 10 * MIN });
-  const withWait = (min: number | null) => {
-    const d = createDetector('coding');
-    d.setWait(min === null ? null : min * MIN);
-    return d;
-  };
-
-  it('stays quiet before the wait, even over the problem budget rules', () => {
-    const d = withWait(10);
-    d.push(time(9 * MIN), 9 * MIN);
-    expect(d.isStruggling(9 * MIN)).toBe(false);
-  });
-
-  it('is struggling at the wait, and prompts after the usual hold', () => {
-    const d = withWait(10);
-    d.push(time(10 * MIN), 10 * MIN);
-    expect(d.isStruggling(10 * MIN)).toBe(true);
-    expect(d.shouldPrompt(10 * MIN)).toBe(false);
-    expect(d.shouldPrompt(10 * MIN + 11 * S)).toBe(true);
-  });
-
-  it('ignores the learned scale', () => {
-    const d = withWait(5);
-    d.setScale(3);
-    d.push(time(5 * MIN), 5 * MIN);
-    expect(d.isStruggling(5 * MIN)).toBe(true);
-  });
-
-  it('clearly wrong code still brings it up sooner', () => {
-    const d = withWait(30);
-    d.push(time(3 * MIN), 3 * MIN);
-    for (const error of ['Wrong Answer', 'Runtime Error', 'Time Limit Exceeded'])
-      d.push({ kind: 'failedRun', error }, 3 * MIN);
-    expect(d.isStruggling(3 * MIN)).toBe(true);
-  });
-
-  it('code that is off track still wins', () => {
-    const d = withWait(30);
-    d.push(time(20 * S), 20 * S);
-    d.push({ kind: 'offTrack', issue: 'gibberish', ms: 8 * S }, 22 * S);
-    expect(d.shouldPrompt(22 * S)).toBe(true);
-  });
-
-  it('the cooldown still applies after a prompt', () => {
-    const d = withWait(5);
-    d.push(time(5 * MIN), 5 * MIN);
-    d.markPrompted(5 * MIN);
-    d.push(time(6 * MIN), 6 * MIN);
-    expect(d.shouldPrompt(6 * MIN)).toBe(false);
-    expect(d.shouldPrompt(6 * MIN + 11 * S)).toBe(false);
-  });
-
-  it('reset keeps the chosen wait', () => {
-    const d = withWait(10);
-    d.reset();
-    d.push(time(9 * MIN), 9 * MIN);
-    expect(d.isStruggling(9 * MIN)).toBe(false);
-    d.push(time(10 * MIN), 10 * MIN);
-    expect(d.isStruggling(10 * MIN)).toBe(true);
-  });
-
-  it('null brings back the budget rules', () => {
-    const d = withWait(5);
-    d.setWait(null);
-    d.push(time(5 * MIN), 5 * MIN);
-    expect(d.isStruggling(5 * MIN)).toBe(false);
-    d.push(time(16 * MIN), 16 * MIN);
-    expect(d.isStruggling(16 * MIN)).toBe(true);
   });
 });

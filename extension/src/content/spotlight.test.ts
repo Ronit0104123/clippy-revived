@@ -45,6 +45,16 @@ describe('finding the sentence', () => {
     );
   });
 
+  it('only looks in the problem statement when the page has one', () => {
+    const own = document.createElement('div');
+    own.setAttribute('data-track-load', 'description_content');
+    own.textContent = 'Return the number of subarrays.';
+    document.body.prepend(own);
+    expect(findQuote(document, 'contiguous subarray with')).toBeNull();
+    expect(findQuote(document, 'number of subarrays')?.toString()).toBe('number of subarrays');
+    own.remove();
+  });
+
   it('never matches inside the editor, and refuses tiny or missing text', () => {
     expect(findQuote(document, 'contiguous subarray here')).toBeNull();
     expect(findQuote(document, 'a')).toBeNull();
@@ -104,6 +114,20 @@ describe('spotlight', () => {
     s.show(null);
     expect(root.querySelector('.spot')).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('marks a page element with its label, and drops it once the element is gone', () => {
+    const ok = document.createElement('span');
+    ok.textContent = 'Accepted';
+    ok.getBoundingClientRect = () => rect(500, 320, 70, 20);
+    document.body.append(ok);
+    s.show({ mark: { el: ok, label: 'All tests passed' } });
+    expect(boxes('mark')).toHaveLength(1);
+    expect(boxes('mark')[0]!.style.left).toBe('494px');
+    expect(root.querySelector('.spot-label')?.textContent).toBe('All tests passed');
+    ok.remove();
+    vi.advanceTimersByTime(300);
+    expect(boxes('mark')).toHaveLength(0);
   });
 
   it('leaves the page itself alone', () => {

@@ -56,11 +56,17 @@ function fake(overrides: Partial<PopupApi> = {}) {
         case 'setEnabled':
           prefs = { ...prefs, enabled: m.enabled };
           break;
+        case 'setPracticeMode':
+          prefs = { ...prefs, practiceMode: m.mode };
+          break;
+        case 'setShowTimer':
+          prefs = { ...prefs, showTimer: m.on };
+          break;
+        case 'setCustomMinutes':
+          prefs = { ...prefs, customMinutes: m.minutes };
+          break;
         case 'setAllowCode':
           prefs = { ...prefs, allowCode: m.allowed };
-          break;
-        case 'setWaitMinutes':
-          prefs = { ...prefs, waitMinutes: m.minutes };
           break;
         case 'setDisplay':
           prefs = { ...prefs, display: m.display };
@@ -76,6 +82,7 @@ function fake(overrides: Partial<PopupApi> = {}) {
     activeTab: async () => ({ id: 1, url: 'https://leetcode.com/problems/two-sum/' }),
     tabState: async () => tabState,
     reloadTab: async () => {},
+    startTab: async () => false,
     askNow: async () => ({ ok: true }),
     openChat: async () => ({ ok: true }),
     now: () => NOW,
@@ -286,7 +293,17 @@ describe('popup: main toggle', () => {
     expect(q('[role="alert"]')?.textContent).toMatch(/isn't responding/);
   });
 
-  it('offers a reload when a supported page has no content script yet', async () => {
+  it('starts Clippy itself on a page that was open before it, with no reload', async () => {
+    let started = false;
+    const startTab = vi.fn(async () => (started = true));
+    const { api } = fake({ tabState: async () => (started ? tabState : null), startTab });
+    await mountPopup(root, api).init();
+    expect(startTab).toHaveBeenCalledWith(1);
+    expect(q('[data-testid="tab-status"]')?.textContent).not.toBe('Reload to start');
+    expect(q('[data-focus="reload"]')).toBeNull();
+  });
+
+  it('offers a reload only when Chrome would not let it start', async () => {
     const reloadTab = vi.fn(async () => {});
     const { api } = fake({ tabState: async () => null, reloadTab });
     await mountPopup(root, api).init();
@@ -475,66 +492,38 @@ describe('popup: LeetCode problem', () => {
     await flush();
     expect(calls).toContainEqual({ type: 'setPracticeMode', mode: 'interview' });
   });
-});
 
-describe('popup: wait before offering help', () => {
-  const radio = (v: string | number) => q<HTMLInputElement>(`#wait-${v}`)!;
-
-  it('is a LeetCode-only radio group that starts on Automatic', async () => {
-    const { api } = fake();
-    await mountPopup(root, api).init();
-    openSettings();
-    expect(root.textContent).toContain('Wait before offering help');
-    expect(radio('null').checked).toBe(true);
-    for (const m of [5, 10, 15, 20, 30]) expect(radio(m)).not.toBeNull();
-    expect(root.textContent).toContain("Based on the problem's difficulty.");
-  });
-
-  it('picking a time sends setWaitMinutes and explains it', async () => {
+  it('the side button timer is on by default and can be turned off', async () => {
     const { api, calls } = fake();
     await mountPopup(root, api).init();
     openSettings();
-    radio(5).click();
+    const sw = q<HTMLInputElement>('#show-timer')!;
+    expect(sw.checked).toBe(true);
+    sw.click();
     await flush();
-    expect(calls).toContainEqual({ type: 'setWaitMinutes', minutes: 5 });
-    expect(radio(5).checked).toBe(true);
-    expect(root.textContent).toContain('offers help after 5 minutes on a problem');
-    expect(root.textContent).toContain('pauses it for 10 minutes');
+    expect(calls).toContainEqual({ type: 'setShowTimer', on: false });
   });
 
-  it('Automatic sends null', async () => {
+  it('custom shows one time for every problem, kept between 5 and 60 min', async () => {
     const { api, calls } = fake();
     await mountPopup(root, api).init();
     openSettings();
-    radio(10).click();
+    expect(q('#custom-minutes')).toBeNull();
+    q<HTMLInputElement>('#practice-custom')!.click();
     await flush();
-    radio('null').click();
-    await flush();
-    expect(calls.filter((c) => c.type === 'setWaitMinutes').at(-1)).toEqual({
-      type: 'setWaitMinutes',
-      minutes: null,
-    });
-  });
-
-  it('is hidden on YouTube, like the practice style', async () => {
-    const { api } = fake({
-      activeTab: async () => ({ id: 1, url: 'https://www.youtube.com/watch?v=abc' }),
-      tabState: async () => null,
-    });
-    await mountPopup(root, api).init();
-    openSettings();
-    expect(root.textContent).not.toContain('Wait before offering help');
-  });
-
-  it('the progress text shows the chosen wait', async () => {
-    const { api } = fake({
-      tabState: async () => ({
-        ...tabState,
-        problem: { ...tabState.problem!, activeMs: 3 * 60_000, budgetMs: 10 * 60_000 },
-      }),
-    });
-    await mountPopup(root, api).init();
-    expect(q('[data-testid="problem"]')!.textContent).toContain('3 / 10 min');
+    const box = q<HTMLInputElement>('#custom-minutes')!;
+    expect(box.value).toBe('30');
+    for (const [typed, saved] of [
+      ['45', 45],
+      ['90', 60],
+      ['2', 5],
+    ] as const) {
+      const input = q<HTMLInputElement>('#custom-minutes')!;
+      input.value = typed;
+      input.dispatchEvent(new Event('change'));
+      await flush();
+      expect(calls).toContainEqual({ type: 'setCustomMinutes', minutes: saved });
+    }
   });
 });
 

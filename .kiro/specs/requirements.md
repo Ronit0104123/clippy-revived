@@ -19,8 +19,12 @@ decline, snooze for 30 minutes, or never be asked again on this site.
 - `sidePanel` — lets the user choose a side panel instead of the popup; grants no site access.
 - **No broad host permissions.** Justification documented in README.
 - Passive detection needs a content script running _before_ any user gesture, which
-  `activeTab` cannot provide, so content scripts are declared for
-  `leetcode.com/problems/*` and `youtube.com/watch*` (plus `localhost` for development).
+  `activeTab` cannot provide, so content scripts are declared for `leetcode.com/*` and
+  `www.youtube.com/*` (plus `localhost` for development). Both sites move to a problem or video
+  without loading a new page, so the script must already be there. It only does anything on
+  `leetcode.com/problems/*` and `youtube.com/watch*`; elsewhere it stays silent.
+- A tab that was open before Clippy was installed or updated has no script. Opening the popup
+  adds it to that one tab through `activeTab` + `scripting`, so no reload is needed.
 - Manifest sets `"incognito": "not_allowed"`; the background also rejects any message
   whose `sender.tab.incognito` is true.
 - The proxy sends CORS headers for the extension origin, so no host permission is
@@ -33,7 +37,8 @@ different signals and settings, so articles and other sites are deferred; the de
 keeps the article config but the manifest does not match those sites.
 
 Struggle on LeetCode is judged against a per-difficulty time budget
-(docs/leetcode-budgets.md), with a Practice / Interview pace setting.
+(docs/leetcode-budgets.md), with a Practice / Interview / Custom setting. Custom is one time
+for every problem (5 to 60 min): Clippy asks then, or sooner if runs keep failing or the code is clearly broken.
 
 ## Page types and struggle signals
 
@@ -76,7 +81,7 @@ offers, because the user may be about to solve it. Hints come first; answers onl
 
 ## LLM usage policy
 
-- Gemini, or OpenAI gpt-4o-mini when no Gemini key is set, via a tiny Cloudflare Worker proxy
+- Gemini, or OpenAI gpt-5.4-mini when no Gemini key is set, via a tiny Cloudflare Worker proxy
   (keys in Worker secrets only).
 - Provider adapter: switching provider = changing model/endpoint in one place.
 - Minimize tokens: opt-in gated, text-only (no screenshots), ~3–4k char cap.

@@ -14,7 +14,8 @@ import { redact } from './redact';
 // Coding pages produce three separate pieces so the model can tell them apart:
 //   text       the problem page (title, statement), without the editor or the run result
 //   code       the editor contents, redacted, every line numbered ("7: ...")
-//   runResult  the latest failing run as the page shows it (input, expected, output, error)
+//   runResult  the latest run as the page shows it (input, expected, output, error), or the
+//              "Accepted" panel when it passed
 
 export const EDITOR_SELECTOR = '.monaco-editor, .cm-editor, .CodeMirror, [data-clippy-editor]';
 export const DEFAULT_MAX_CHARS = 3500;
@@ -22,6 +23,12 @@ export const DEFAULT_MAX_CHARS = 3500;
 /** Status line LeetCode shows when a run or submission fails. */
 export const RUN_FAILURE_RE =
   /^(Wrong Answer|Runtime Error|Time Limit Exceeded|Memory Limit Exceeded|Compile Error|Output Limit Exceeded)\b/;
+
+/** Status line LeetCode shows when a run or submission passes. */
+export const RUN_PASS_RE = /^Accepted\b/;
+
+/** The problem statement on LeetCode. */
+export const STATEMENT_SELECTOR = '[data-track-load="description_content"]';
 
 const SKIP =
   'script, style, noscript, template, svg, canvas, iframe, input, textarea, select, option, ' +
@@ -40,6 +47,8 @@ export type ExtractOptions = {
   maxChars?: number;
   maxCodeChars?: number;
   maxRunResultChars?: number;
+  /** Leave out an "Accepted" panel: the code has changed since it was judged. */
+  skipPass?: boolean;
 };
 
 export type Extracted = {
@@ -50,7 +59,7 @@ export type Extracted = {
   code?: string;
   /** Editor language id when the editor tells us (e.g. "python"). */
   language?: string;
-  /** The latest failing run, redacted. Coding pages only. */
+  /** The latest run, redacted: a failure, or else a pass. Coding pages only. */
   runResult?: string;
 };
 
@@ -225,11 +234,36 @@ function collectLines(root: Node, isVisible: (el: Element) => boolean, exclude: 
   return lines;
 }
 
-// ---- the latest failing run ----
+// ---- the latest run ----
 
 const RESULT_LOOKAROUND = 7; // how many ancestors to climb looking for the whole result panel
 const RESULT_PANEL_MAX = 8000; // a bigger ancestor is the page, not the result
 const RESULT_EXTRA_LEVELS = 2; // after the first ancestor with content, how far to look for "Expected"
+
+/** Status lines that match `re`, visible and outside the editor and the problem statement. */
+function* statusLines(doc: Document, isVisible: (el: Element) => boolean, re: RegExp) {
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const head = (n.textContent ?? '').trim();
+    const parent = n.parentElement;
+    if (!parent || head.length > 80 || !re.test(head)) continue;
+    if (parent.closest(SKIP) || parent.closest(STATEMENT_SELECTOR) || !isVisible(parent)) continue;
+    yield { parent, head };
+  }
+}
+
+/** The ancestors of a status line that could still be its result panel, smallest first. */
+function* panelsAround(start: Element) {
+  let cur = start;
+  for (let i = 0; i < RESULT_LOOKAROUND; i++) {
+    const up: Element | null = cur.parentElement;
+    if (!up || up === start.ownerDocument.body) return;
+    if (up.querySelector(EDITOR_SELECTOR) || up.querySelector(STATEMENT_SELECTOR)) return;
+    if ((up.textContent ?? '').length > RESULT_PANEL_MAX) return;
+    yield up;
+    cur = up;
+  }
+}
 
 /**
  * Find the panel that shows a failed run: the status line ("Wrong Answer") plus whatever sits
@@ -237,22 +271,11 @@ const RESULT_EXTRA_LEVELS = 2; // after the first ancestor with content, how far
  * ancestor that has the "Expected" label, or else the first with more than the status line.
  */
 export function findRunResult(doc: Document, isVisible: (el: Element) => boolean): Element | null {
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const head = (n.textContent ?? '').trim();
-    const parent = n.parentElement;
-    if (!parent || head.length > 80 || !RUN_FAILURE_RE.test(head)) continue;
-    if (parent.closest(SKIP) || !isVisible(parent)) continue;
-
-    let cur: Element = parent;
+  for (const { parent, head } of statusLines(doc, isVisible, RUN_FAILURE_RE)) {
     let best: Element | null = null;
     let extra = 0;
-    for (let i = 0; i < RESULT_LOOKAROUND; i++) {
-      const up: Element | null = cur.parentElement;
-      if (!up || up === doc.body || up.querySelector(EDITOR_SELECTOR)) break;
+    for (const up of panelsAround(parent)) {
       const size = (up.textContent ?? '').length;
-      if (size > RESULT_PANEL_MAX) break;
-      cur = up;
       if (/\bExpected\b/i.test(up.textContent ?? '')) {
         best = up;
         break;
@@ -261,6 +284,51 @@ export function findRunResult(doc: Document, isVisible: (el: Element) => boolean
       else if (best && ++extra >= RESULT_EXTRA_LEVELS) break;
     }
     if (best) return best;
+  }
+  return null;
+}
+
+export type PassedRun = {
+  /** The "Accepted" line itself. */
+  status: Element;
+  /** The whole result panel around it. */
+  panel: Element;
+  /** "93 / 93 testcases passed" after a submit; null after a run of the examples. */
+  passed: number | null;
+  total: number | null;
+};
+
+/** An element whose whole text is this label. Page text runs together, so match labels whole. */
+const hasLabel = (root: Element, label: string) =>
+  [...root.querySelectorAll('*')].some(
+    (e) => !e.childElementCount && e.textContent?.trim() === label,
+  );
+
+const PASS_COUNT_RE = /(\d+)\s*\/\s*(\d+)\s*test\s*cases?\s+passed/i;
+
+/**
+ * Find a run that passed, when no failure shows. The "Accepted" line must sit in a real result
+ * panel: one with "N / N testcases passed" (a submit) or the example's input and output (a run).
+ * That keeps out other places the word shows up, like the problem's "Accepted 3.4M" count or the
+ * list of old submissions.
+ */
+export function findPassedRun(
+  doc: Document,
+  isVisible: (el: Element) => boolean,
+): PassedRun | null {
+  if (findRunResult(doc, isVisible)) return null;
+  for (const { parent } of statusLines(doc, isVisible, RUN_PASS_RE)) {
+    for (const up of panelsAround(parent)) {
+      const text = up.textContent ?? '';
+      const count = PASS_COUNT_RE.exec(text);
+      if (count) {
+        if (count[1] !== count[2]) return null; // not a real pass
+        return { status: parent, panel: up, passed: Number(count[1]), total: Number(count[2]) };
+      }
+      if (hasLabel(up, 'Input') && hasLabel(up, 'Output')) {
+        return { status: parent, panel: up, passed: null, total: null };
+      }
+    }
   }
   return null;
 }
@@ -291,7 +359,11 @@ export function extractContext(
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS;
 
   // The run result is sent on its own, so keep it out of the page text.
-  const panel = pageType === 'coding' ? findRunResult(doc, isVisible) : null;
+  const panel =
+    pageType === 'coding'
+      ? (findRunResult(doc, isVisible) ??
+        (opts.skipPass ? null : (findPassedRun(doc, isVisible)?.panel ?? null)))
+      : null;
   const lines = collectLines(doc.body, isVisible, panel);
   const title = doc.title.replace(/\s+/g, ' ').trim();
   const raw = [...(title ? [`Title: ${title}`] : []), ...lines].join('\n');

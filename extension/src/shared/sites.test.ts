@@ -21,11 +21,8 @@ describe('site matching', () => {
 });
 
 describe('release vs dev matches', () => {
-  it('release builds only run on LeetCode problems and YouTube videos', () => {
-    expect(contentMatches(false)).toEqual([
-      'https://leetcode.com/problems/*',
-      'https://www.youtube.com/watch*',
-    ]);
+  it('release builds load on LeetCode and YouTube only, to see clicks into a problem or video', () => {
+    expect(contentMatches(false)).toEqual(['https://leetcode.com/*', 'https://www.youtube.com/*']);
   });
   it('dev builds add local mock pages', () => {
     expect(contentMatches(true)).toContain('http://localhost/*');

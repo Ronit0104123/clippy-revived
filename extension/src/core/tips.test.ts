@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HintResponseSchema } from '../shared/messages';
 import { inspectCode, type CodeLine } from './code-health';
-import { localTip as tipFor } from './tips';
+import { passedTip, localTip as tipFor } from './tips';
 
 const localTip = (l: CodeLine[], lang: string) => {
   const f = inspectCode(l, lang);
@@ -48,5 +48,23 @@ describe('ready-made tips', () => {
       expect([t.hint, ...t.steps].join(' ')).not.toMatch(/[":;()]/);
       expect(t.fix).toBe(clue === 'unknown' ? undefined : `Line 4: ${fix}`);
     }
+  });
+});
+
+describe('passed card', () => {
+  it('after a submit that passed every test: says it is correct, with the count', () => {
+    const t = passedTip({ passed: 93, total: 93 });
+    expect(t.title).toBe('Your code passed');
+    expect(t.hint).toContain('all 93 tests');
+    expect(t.hint).toContain('correct');
+    expect(t.next.label).toBe('Ask the AI anyway');
+    expect(HintResponseSchema.safeParse({ hint: t.hint, steps: t.steps }).success).toBe(true);
+  });
+
+  it('after a run: only the examples passed, so it does not call the code correct', () => {
+    const t = passedTip({ passed: null, total: null });
+    expect(t.title).toBe('The examples pass');
+    expect(t.hint).not.toMatch(/correct/i);
+    expect(t.steps.join(' ')).toContain('Submit');
   });
 });

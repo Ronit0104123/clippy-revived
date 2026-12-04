@@ -1,11 +1,11 @@
-import { EDITOR_SELECTOR, findLineElement } from '../core/extract';
+import { EDITOR_SELECTOR, findLineElement, STATEMENT_SELECTOR } from '../core/extract';
 import { el } from '../ui/dom';
 
-// Lights up, on the page itself, what a hint is about: one line in the editor and one sentence in
-// the problem. It only draws boxes in Clippy's own layer. It never changes the page, and clicks
+// Lights up, on the page itself, what a hint is about: one line in the editor, one sentence in
+// the problem, or one thing LeetCode shows (like its "Accepted" line). It only draws boxes in Clippy's own layer. It never changes the page, and clicks
 // go straight through it.
 
-export type Spot = { line?: number; quote?: string };
+export type Spot = { line?: number; quote?: string; mark?: { el: Element; label: string } };
 
 export const SPOTLIGHT_CSS = `
 .spot {
@@ -14,6 +14,7 @@ export const SPOTLIGHT_CSS = `
   animation: spot-in 240ms ease;
 }
 .spot.line { box-shadow: inset 3px 0 0 var(--accent), 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.spot.mark { box-shadow: 0 0 0 2px var(--accent); }
 .spot.quote { border-bottom: 2px solid var(--accent); border-radius: 3px 3px 0 0; }
 .spot-label {
   position: fixed; z-index: 2147483645; pointer-events: none; padding: 4px 9px; border-radius: 99px;
@@ -29,11 +30,18 @@ const MAX_TEXT = 60_000;
 const MIN_QUOTE = 8;
 const SKIP = `${EDITOR_SELECTOR}, [data-clippy], script, style, noscript, textarea, input, [contenteditable]`;
 
-/** Where this exact sentence is on the page (spacing aside), outside the editor. */
+/**
+ * Where this exact sentence is in the problem (spacing aside). On LeetCode only the statement
+ * counts, so a quote never lands on the user's own code in another tab.
+ */
 export function findQuote(doc: Document, quote: string): Range | null {
   const want = quote.replace(/\s+/g, ' ').trim().toLowerCase();
   if (want.length < MIN_QUOTE) return null;
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const scope =
+    doc.querySelector(STATEMENT_SELECTOR) ??
+    (/(^|\.)leetcode\.com$/.test(location.hostname) ? null : doc.body);
+  if (!scope) return null;
+  const walker = doc.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   // One flat string, with the place each character came from.
   let flat = '';
   const from: Array<[Text, number]> = [];
@@ -115,10 +123,27 @@ export function createSpotlight(root: ShadowRoot | HTMLElement) {
     ];
   }
 
+  function markBoxes(): HTMLElement[] {
+    const mark = spot?.mark;
+    if (!mark?.el.isConnected) return [];
+    const r = mark.el.getBoundingClientRect();
+    if (!r.height || r.bottom < 0 || r.top > window.innerHeight) return [];
+    const pad = { x: 6, y: 3 };
+    return [
+      box('spot mark', {
+        left: r.left - pad.x,
+        top: r.top - pad.y,
+        width: r.width + pad.x * 2,
+        height: r.height + pad.y * 2,
+      }),
+      label(mark.label, r.right + pad.x + 8, r.top + r.height / 2 - 11),
+    ];
+  }
+
   // Rebuilding restarts the fade-in, so only do it when something really moved.
   let drawn = '';
   function draw() {
-    const next = spot ? [...lineBoxes(), ...quoteBoxes()] : [];
+    const next = spot ? [...lineBoxes(), ...quoteBoxes(), ...markBoxes()] : [];
     const sig = next.map((n) => n.className + n.style.cssText).join('|');
     if (sig === drawn) return;
     drawn = sig;
@@ -139,7 +164,7 @@ export function createSpotlight(root: ShadowRoot | HTMLElement) {
 
   function show(next: Spot | null) {
     hide();
-    if (!next || (!next.line && !next.quote)) return;
+    if (!next || (!next.line && !next.quote && !next.mark)) return;
     spot = next;
     quote = next.quote ? findQuote(document, next.quote) : null;
     // Bring the sentence into view, but never move the editor under someone's hands.

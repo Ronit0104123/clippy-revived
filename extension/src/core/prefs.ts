@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CUSTOM_MINUTES } from './leetcode';
 import type { FeedbackAction, PageType, Status } from '../shared/messages';
 
 // Snooze / suppression / calibration store — pure. The background injects storage.
@@ -7,8 +8,6 @@ export const SNOOZE_MS = 30 * 60_000;
 export const SCALE_MIN = 0.8;
 export const SCALE_MAX = 1.6;
 const MAX_HOSTS = 500;
-/** Choices for "wait before offering help", in minutes. null (Automatic) uses the difficulty. */
-export const WAIT_OPTIONS = [5, 10, 15, 20, 30] as const;
 
 const scale = z.number().min(SCALE_MIN).max(SCALE_MAX).catch(1);
 
@@ -22,12 +21,19 @@ export const PrefsSchema = z.object({
     .object({ coding: scale, article: scale, video: scale, generic: scale })
     .catch({ coding: 1, article: 1, video: 1, generic: 1 }),
   sensitivity: z.union([z.literal(0), z.literal(1), z.literal(2)]).catch(1),
-  practiceMode: z.enum(['practice', 'interview']).catch('practice'),
+  practiceMode: z.enum(['practice', 'interview', 'custom']).catch('practice'),
+  /** Custom style: ask after this many minutes on any problem. */
+  customMinutes: z
+    .number()
+    .int()
+    .min(CUSTOM_MINUTES.min)
+    .max(CUSTOM_MINUTES.max)
+    .catch(CUSTOM_MINUTES.default),
   autoHosts: z.array(z.string().min(1).max(253)).max(MAX_HOSTS).catch([]),
+  /** LeetCode: the side button shows time spent and fills up until Clippy asks. */
+  showTimer: z.boolean().catch(true),
   /** Code mode: replies may include full code. Off unless the user turns it on. */
   allowCode: z.boolean().catch(false),
-  /** Active minutes on a problem before Clippy offers help. null = based on difficulty. */
-  waitMinutes: z.number().int().min(1).max(120).nullable().catch(null),
   /** Where the toolbar icon opens Clippy. */
   display: z.enum(['popup', 'side']).catch('popup'),
 });
@@ -49,8 +55,9 @@ export function statusFor(p: Prefs, host: string | undefined, now: number): Stat
     scale: { ...p.scale },
     sensitivity: p.sensitivity,
     practiceMode: p.practiceMode,
+    customMinutes: p.customMinutes,
+    showTimer: p.showTimer,
     allowCode: p.allowCode,
-    waitMinutes: p.waitMinutes,
     display: p.display,
     blockedHosts: [...p.suppressedHosts],
     autoHints: host !== undefined && p.autoHosts.includes(host),

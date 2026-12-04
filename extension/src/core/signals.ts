@@ -12,7 +12,8 @@ export type Signal =
   | { kind: 'edit'; count: number } // activity marker; typing alone is not struggle
   | { kind: 'revert' }
   | { kind: 'failedRun'; error?: string } // e.g. "Wrong Answer"
-  | { kind: 'timeOnTask'; ms: number; budgetMs: number } // level: active time vs budget
+  // level: active time vs budget. exact: the user picked this time, so ask when it is reached.
+  | { kind: 'timeOnTask'; ms: number; budgetMs: number; exact?: boolean }
   | { kind: 'offTrack'; issue: CodeIssue | null; ms: number } // level: how long the code has looked wrong
   | { kind: 'rewrite' } // wiped most of the code and started over
   | { kind: 'progress'; submitted?: boolean } // passing run or accepted submission: clears struggle

@@ -37,7 +37,7 @@ describe('manifest', () => {
     expect(inPage).toHaveLength(1);
     expect(inPage[0]?.js).toEqual(['src/content/page-code.iife.ts']);
     expect(inPage[0]?.run_at).toBe('document_start');
-    expect(inPage[0]?.matches).toEqual(['https://leetcode.com/problems/*']);
+    expect(inPage[0]?.matches).toEqual(['https://leetcode.com/*']);
     expect(manifest.content_scripts.filter((c) => c.world !== 'MAIN')).toHaveLength(1);
   });
 
