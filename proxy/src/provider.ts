@@ -14,9 +14,12 @@ import { buildChatMessages, buildMessages, pseudocodeAllowed } from './prompt';
 // The one place that knows about the LLM vendor. Swap provider = new class here.
 
 export interface LLMProvider {
-  hint(req: ProxyRequest): Promise<HintResponse>;
+  /** Which service answers: after one times out, the chain skips the rest of that kind. */
+  readonly kind?: ProviderName;
+  /** timeoutMs: how long to wait for the upstream reply (default UPSTREAM_TIMEOUT_MS). */
+  hint(req: ProxyRequest, timeoutMs?: number): Promise<HintResponse>;
   /** A conversation turn about the current problem (see buildChatMessages). */
-  chat(req: ChatRequest): Promise<ChatResponse>;
+  chat(req: ChatRequest, timeoutMs?: number): Promise<ChatResponse>;
 }
 
 export class ProviderError extends Error {
@@ -176,6 +179,7 @@ function parseJson(text: string): unknown {
 }
 
 export class GeminiProvider implements LLMProvider {
+  readonly kind = 'gemini';
   constructor(
     private readonly apiKey: string,
     private readonly model: string,
@@ -188,6 +192,7 @@ export class GeminiProvider implements LLMProvider {
     system: string,
     contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
     config: { maxOutputTokens: number; responseSchema: object },
+    timeoutMs = UPSTREAM_TIMEOUT_MS,
   ): Promise<string> {
     let res: Response;
     try {
@@ -206,7 +211,7 @@ export class GeminiProvider implements LLMProvider {
             responseSchema: config.responseSchema,
           },
         }),
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       throw upstreamFailure(e);
@@ -231,18 +236,19 @@ export class GeminiProvider implements LLMProvider {
     return text;
   }
 
-  async hint(req: ProxyRequest): Promise<HintResponse> {
+  async hint(req: ProxyRequest, timeoutMs?: number): Promise<HintResponse> {
     const [system, user] = buildMessages(req);
     const codeMode = codeAllowedInReply(req);
     const text = await this.generate(
       system?.content ?? '',
       [{ role: 'user', parts: [{ text: user?.content ?? '' }] }],
       { maxOutputTokens: codeMode ? 4096 : 2048, responseSchema: geminiSchema(codeMode) },
+      timeoutMs,
     );
     return normalise(parseJson(text), codeMode);
   }
 
-  async chat(req: ChatRequest): Promise<ChatResponse> {
+  async chat(req: ChatRequest, timeoutMs?: number): Promise<ChatResponse> {
     const { system, turns } = buildChatMessages(req);
     const codeMode = req.allowCode === true;
     const text = await this.generate(
@@ -252,6 +258,7 @@ export class GeminiProvider implements LLMProvider {
         parts: [{ text: t.content }],
       })),
       { maxOutputTokens: codeMode ? 4096 : 3072, responseSchema: geminiChatSchema(codeMode) },
+      timeoutMs,
     );
     return normaliseChat(parseJson(text), codeMode, pseudocodeAllowed(req));
   }
@@ -312,6 +319,7 @@ export function openAIChatSchema(codeMode: boolean) {
     : OPENAI_CHAT_SCHEMA;
 }
 export class OpenAIProvider implements LLMProvider {
+  readonly kind = 'openai';
   constructor(
     private readonly apiKey: string,
     private readonly model: string,
@@ -323,6 +331,7 @@ export class OpenAIProvider implements LLMProvider {
   private async complete(
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
     config: { limits: ReturnType<typeof openAILimits>; name: string; schema: object },
+    timeoutMs = UPSTREAM_TIMEOUT_MS,
   ): Promise<string> {
     let res: Response;
     try {
@@ -338,7 +347,7 @@ export class OpenAIProvider implements LLMProvider {
             json_schema: { name: config.name, strict: true, schema: config.schema },
           },
         }),
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       throw upstreamFailure(e);
@@ -362,68 +371,86 @@ export class OpenAIProvider implements LLMProvider {
     return content;
   }
 
-  async hint(req: ProxyRequest): Promise<HintResponse> {
+  async hint(req: ProxyRequest, timeoutMs?: number): Promise<HintResponse> {
     const codeMode = codeAllowedInReply(req);
-    const content = await this.complete(buildMessages(req), {
-      limits: openAILimits(this.model, codeMode),
-      name: 'hint',
-      schema: openAISchema(codeMode),
-    });
+    const content = await this.complete(
+      buildMessages(req),
+      { limits: openAILimits(this.model, codeMode), name: 'hint', schema: openAISchema(codeMode) },
+      timeoutMs,
+    );
     return normalise(parseJson(content), codeMode);
   }
 
-  async chat(req: ChatRequest): Promise<ChatResponse> {
+  async chat(req: ChatRequest, timeoutMs?: number): Promise<ChatResponse> {
     const { system, turns } = buildChatMessages(req);
     const codeMode = req.allowCode === true;
-    const content = await this.complete([{ role: 'system', content: system }, ...turns], {
-      limits: openAILimits(this.model, codeMode, 'chat'),
-      name: 'chat',
-      schema: openAIChatSchema(codeMode),
-    });
+    const content = await this.complete(
+      [{ role: 'system', content: system }, ...turns],
+      {
+        limits: openAILimits(this.model, codeMode, 'chat'),
+        name: 'chat',
+        schema: openAIChatSchema(codeMode),
+      },
+      timeoutMs,
+    );
     return normaliseChat(parseJson(content), codeMode, pseudocodeAllowed(req));
   }
 }
 
 export type ProviderName = 'gemini' | 'openai';
 
-/** Only fall back while there is still time: the extension gives up after 20 s. */
-export const FALLBACK_BUDGET_MS = 8_000;
+/** The whole chain must answer before the extension gives up at 20 s. */
+export const CHAIN_BUDGET_MS = 18_000;
+/** Longest wait for any provider that has another one behind it. */
+export const TRY_MS = 9_000;
+/** Not worth starting a call with less time than this left. */
+export const MIN_TRY_MS = 3_000;
 
 /**
  * Tries each provider in turn: when one fails for any reason (quota, outage, timeout, a reply
- * that doesn't parse), the next is asked the same thing. Nothing about the request is logged.
+ * that doesn't parse), the next is asked the same thing, all within CHAIN_BUDGET_MS. A provider
+ * that has another one behind it waits at most TRY_MS. After a timeout the chain skips the rest
+ * of that kind: a second model of a slow service is likely slow too. Nothing about the request
+ * is logged.
  */
 export class FallbackProvider implements LLMProvider {
+  readonly kind?: ProviderName;
   constructor(
     private readonly chain: LLMProvider[],
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.kind = chain[0]?.kind;
+  }
 
-  private async either<T>(call: (p: LLMProvider) => Promise<T>): Promise<T> {
+  private async either<T>(call: (p: LLMProvider, timeoutMs: number) => Promise<T>): Promise<T> {
     const start = this.now();
     let last: unknown;
+    let slow: ProviderName | null = null;
     for (const [i, p] of this.chain.entries()) {
+      if (slow && p.kind === slow) continue;
+      const left = CHAIN_BUDGET_MS - (this.now() - start);
       if (i > 0) {
-        // Only while there is still time: the extension gives up after 20 s.
-        if (this.now() - start > FALLBACK_BUDGET_MS) break;
+        if (left < MIN_TRY_MS) break;
         const status = last instanceof ProviderError ? last.status : 'error';
-        console.warn(`provider ${i} failed (${status}), trying provider ${i + 1}`);
+        console.warn(`provider failed (${status}), trying provider ${i + 1}`);
       }
+      const behind = this.chain.slice(i + 1).some((q) => !slow || q.kind !== slow);
       try {
-        return await call(p);
+        return await call(p, behind ? Math.min(TRY_MS, left) : left);
       } catch (e) {
         last = e;
+        if (e instanceof ProviderError && e.status === 504) slow = p.kind ?? null;
       }
     }
     throw last;
   }
 
   hint(req: ProxyRequest): Promise<HintResponse> {
-    return this.either((p) => p.hint(req));
+    return this.either((p, ms) => p.hint(req, ms));
   }
 
   chat(req: ChatRequest): Promise<ChatResponse> {
-    return this.either((p) => p.chat(req));
+    return this.either((p, ms) => p.chat(req, ms));
   }
 }
 

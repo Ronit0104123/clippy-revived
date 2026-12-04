@@ -3,7 +3,8 @@ import { createHandler, type Deps, type LogEntry } from './handler';
 import { buildChatMessages, buildMessages, defuse, pseudocodeAllowed } from './prompt';
 import { MAX_CODE_CHARS, MAX_CONTEXT_CHARS, MAX_RUN_RESULT_CHARS } from './schema';
 import {
-  FALLBACK_BUDGET_MS,
+  CHAIN_BUDGET_MS,
+  TRY_MS,
   FallbackProvider,
   GeminiProvider,
   limitFences,
@@ -569,19 +570,68 @@ describe('provider router', () => {
     expect(urls[1]).toContain('/models/gemini-2.9-flash:generateContent');
   });
 
-  it('does not fall back when the first try already used up the time', async () => {
+  it('stops when too little of the time budget is left for another try', async () => {
     let t = 0;
     const slow = {
       hint: async () => {
-        t += FALLBACK_BUDGET_MS + 1;
-        throw new ProviderError('upstream timeout', 504);
+        t += CHAIN_BUDGET_MS - 1_000;
+        throw new ProviderError('upstream error', 502);
       },
       chat: noChat,
     };
     const second = { hint: vi.fn(async () => good), chat: noChat };
     const p = new FallbackProvider([slow, second], () => t);
-    await expect(p.hint(req)).rejects.toThrow('upstream timeout');
+    await expect(p.hint(req)).rejects.toThrow('upstream error');
     expect(second.hint).not.toHaveBeenCalled();
+  });
+
+  it('caps each try that has a fallback behind it, and gives the last try the rest', async () => {
+    let t = 0;
+    const waits: number[] = [];
+    const step = (kind: 'gemini' | 'openai', ms: number, ok = false) => ({
+      kind,
+      hint: async (_r: unknown, timeoutMs?: number) => {
+        waits.push(timeoutMs!);
+        t += ms;
+        if (ok) return good;
+        throw new ProviderError('upstream rate limited', 429);
+      },
+      chat: noChat,
+    });
+    const p = new FallbackProvider(
+      [step('gemini', 1_000), step('gemini', 1_000), step('openai', 0, true)],
+      () => t,
+    );
+    await expect(p.hint(req)).resolves.toEqual(good);
+    expect(waits).toEqual([TRY_MS, TRY_MS, CHAIN_BUDGET_MS - 2_000]);
+  });
+
+  it('after a Gemini timeout, skips the second Gemini model and asks OpenAI', async () => {
+    let t = 0;
+    const gemini = {
+      kind: 'gemini' as const,
+      hint: async () => {
+        t += TRY_MS;
+        throw new ProviderError('upstream timeout', 504);
+      },
+      chat: noChat,
+    };
+    const lite = { kind: 'gemini' as const, hint: vi.fn(async () => good), chat: noChat };
+    const openai = { kind: 'openai' as const, hint: vi.fn(async () => good), chat: noChat };
+    await expect(new FallbackProvider([gemini, lite, openai], () => t).hint(req)).resolves.toEqual(
+      good,
+    );
+    expect(lite.hint).not.toHaveBeenCalled();
+    expect(openai.hint).toHaveBeenCalledWith(req, CHAIN_BUDGET_MS - TRY_MS);
+  });
+
+  it('providers pass the time limit to the upstream call', async () => {
+    const fetchFn = vi.fn(async (_u: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return geminiOk();
+    });
+    await new GeminiProvider('k', 'm', fetchFn as typeof fetch).hint(req, 5_000);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it("when every provider fails, the error is the last one's", async () => {
