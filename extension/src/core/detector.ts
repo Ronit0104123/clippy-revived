@@ -19,6 +19,8 @@ import type { CodeIssue, Signal } from './signals';
  *  - hold: must stay above threshold for holdMs before prompting
  *  - cooldown: at most one prompt per cooldownMs
  *  - scale: per-user threshold multiplier learned from yes/no feedback
+ *  - wait: a time the user chose (coding). It replaces the budget rules: quiet before it unless
+ *    the code is going the wrong way, and enough on its own once reached. The scale is ignored.
  */
 
 type LevelConfig = { weightPerMin: number; cap: number; awayMs: number };
@@ -144,6 +146,8 @@ export type Detector = {
   shouldPrompt(now: number): boolean;
   markPrompted(now: number): void;
   setScale(scale: number): void;
+  /** Minutes of active time before offering help, in ms. null = use the problem's budget. */
+  setWait(ms: number | null): void;
   reset(): void;
   /** number of buffered events (for tests / memory bound) */
   size(): number;
@@ -161,6 +165,7 @@ export function createDetector(
   let task: Task | undefined;
   let offTrack: { at: number; issue: CodeIssue; ms: number } | undefined;
   let scale = 1;
+  let wait: number | null = null;
   let aboveSince: number | undefined;
   let lastPrompt: number | undefined;
 
@@ -313,7 +318,9 @@ export function createDetector(
     let struggling =
       score.score >= threshold &&
       (wrongWay || parts.length >= config.minKinds || strongest >= threshold * config.strongSingle);
-    if (config.time && ratio !== null) {
+    if (config.time && wait !== null && task && inWindow(task.at, now)) {
+      struggling = task.ms >= wait || (wrongWay && struggling);
+    } else if (config.time && ratio !== null) {
       // Give people room to think before interrupting; but well past budget, ask anyway.
       if (ratio < config.time.minRatio && !wrongWay) struggling = false;
       if (ratio >= config.time.overRatio * scale) struggling = true;
@@ -359,6 +366,9 @@ export function createDetector(
     },
     setScale: (s) => {
       if (Number.isFinite(s) && s > 0) scale = s;
+    },
+    setWait: (ms) => {
+      wait = ms !== null && Number.isFinite(ms) && ms > 0 ? ms : null;
     },
     reset: () => {
       events = [];
