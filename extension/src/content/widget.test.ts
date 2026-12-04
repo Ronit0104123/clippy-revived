@@ -277,6 +277,24 @@ describe('chat', () => {
   };
   const sendButton = () => button('Send') as HTMLButtonElement;
 
+  it('shows a block of pseudocode as a code block, and the rest as prose', async () => {
+    const { w, chat } = setup();
+    chat.mockResolvedValueOnce({
+      ok: true,
+      reply: 'Here is the idea.\n```\nfor each element:\n  remember it\n```\nTry that.',
+    });
+    w.openChat();
+    await send('I do not get it');
+    const block = root.querySelector('.msg.assistant [data-testid="code"]')!;
+    expect(block.querySelector('.label')?.textContent).toBe('Pseudocode');
+    expect(block.querySelector('pre')?.textContent).toBe('for each element:\n  remember it');
+    expect([...root.querySelectorAll('.msg.assistant .bubble')].map((b) => b.textContent)).toEqual([
+      'Here is the idea.',
+      'Try that.',
+    ]);
+    expect(root.textContent).not.toContain('```');
+  });
+
   it('opens from the hint card with the box focused, and a hint to start', async () => {
     const { w } = setup();
     await w.deliver([]);
@@ -853,5 +871,79 @@ describe('ready-made tip', () => {
     expect(request).toHaveBeenCalledWith(
       expect.objectContaining({ level: 1, previous: [TIP.hint] }),
     );
+  });
+});
+
+describe('dragging the card', () => {
+  const card = () => root.querySelector<HTMLElement>('.card')!;
+  const head = () => root.querySelector<HTMLElement>('.head')!;
+  // jsdom has no layout, so give the card a size and a place.
+  const rect = (el: HTMLElement, left = 600, top = 300) =>
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+      left,
+      top,
+      width: 344,
+      height: 200,
+      right: left + 344,
+      bottom: top + 200,
+      x: left,
+      y: top,
+      toJSON: () => ({}),
+    });
+  const fire = (el: Element, type: string, x: number, y: number, init: object = {}) =>
+    el.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, ...init }));
+
+  beforeEach(() => {
+    window.innerWidth = 1000;
+    window.innerHeight = 800;
+  });
+
+  it('moves with the header and stays where it was dropped', () => {
+    const { w } = setup();
+    w.offer(OFFER);
+    rect(card());
+    fire(head(), 'pointerdown', 650, 320);
+    fire(head(), 'pointermove', 550, 220);
+    expect(card().style.left).toBe('500px');
+    expect(card().style.top).toBe('200px');
+    expect(card().style.right).toBe('auto');
+    expect(card().style.bottom).toBe('auto');
+    fire(head(), 'pointerup', 550, 220);
+    fire(head(), 'pointermove', 100, 100); // no longer dragging
+    expect(card().style.left).toBe('500px');
+  });
+
+  it('cannot be dragged off the screen', () => {
+    const { w } = setup();
+    w.offer(OFFER);
+    rect(card());
+    fire(head(), 'pointerdown', 650, 320);
+    fire(head(), 'pointermove', -500, -500);
+    expect([card().style.left, card().style.top]).toEqual(['0px', '0px']);
+    fire(head(), 'pointermove', 5000, 5000);
+    expect([card().style.left, card().style.top]).toEqual(['656px', '600px']);
+  });
+
+  it('the buttons in the header still click instead of dragging', () => {
+    const { w } = setup();
+    w.offer(OFFER);
+    rect(card());
+    const close = root.querySelector<HTMLElement>('button[aria-label="Close"]')!;
+    fire(close, 'pointerdown', 650, 320);
+    fire(head(), 'pointermove', 550, 220);
+    expect(card().style.left).toBe('');
+  });
+
+  it('the next card opens where the last one was left', () => {
+    const { w } = setup();
+    w.offer(OFFER);
+    rect(card());
+    fire(head(), 'pointerdown', 650, 320);
+    fire(head(), 'pointermove', 550, 220);
+    fire(head(), 'pointerup', 550, 220);
+    w.close();
+    w.offer(OFFER);
+    expect(card().style.left).toBe('500px');
+    expect(card().style.top).toBe('200px');
   });
 });

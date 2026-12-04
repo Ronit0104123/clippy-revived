@@ -9,11 +9,15 @@ import {
   MAX_CHAT_TURNS,
 } from '../shared/messages';
 import type { Spot } from './spotlight';
+import { splitReply } from '../shared/reply';
 import { contextView } from '../ui/context-view';
 import { el } from '../ui/dom';
 import { icon, type IconName } from '../ui/icons';
 import { mascot } from '../ui/mascot';
 import { CONTEXT_CSS, TOKENS, TOKENS_DARK } from '../ui/tokens';
+import { ERROR_COPY, FALLBACK_ERROR } from '../shared/errors';
+
+export { ERROR_COPY };
 
 // The on-page helper card.
 //   Clippy noticed something: it only asks. A hint comes after the user says yes.
@@ -67,55 +71,6 @@ export const LEVELS: Record<HintLevel, { name: string; next: string }> = {
   3: { name: 'Walkthrough', next: '' },
 };
 
-export const ERROR_COPY: Record<string, { title: string; body: string; retry: boolean }> = {
-  daily_limit: {
-    title: 'Out of hints for today',
-    body: 'The daily limit is used up. It resets at midnight UTC.',
-    retry: false,
-  },
-  not_configured: {
-    title: 'Helper is not connected',
-    body: 'The hint service is not set up yet. Check Settings → Advanced in the Clippy popup.',
-    retry: false,
-  },
-  no_consent: {
-    title: 'Hints are off for this site',
-    body: 'Turn on AI hints for this site in the Clippy popup, under Settings.',
-    retry: false,
-  },
-  network: {
-    title: "Couldn't reach the helper",
-    body: 'Check your connection and try again.',
-    retry: true,
-  },
-  timeout: {
-    title: 'The helper took too long',
-    body: 'It is busy right now. Try again in a moment.',
-    retry: true,
-  },
-  rate_limited: {
-    title: 'Too many requests',
-    body: 'Give it a minute, then try again.',
-    retry: true,
-  },
-  cooldown: { title: 'One moment', body: 'Wait a few seconds between requests.', retry: true },
-  bad_response: {
-    title: 'That answer was unusable',
-    body: 'The helper replied with something unexpected. Try again.',
-    retry: true,
-  },
-  'not allowed': {
-    title: 'Clippy is paused here',
-    body: 'Turn Clippy back on from the toolbar to ask for help.',
-    retry: false,
-  },
-};
-const FALLBACK_ERROR = {
-  title: 'Something went wrong',
-  body: 'Try again in a moment.',
-  retry: true,
-};
-
 export const WIDGET_CSS = `
 :host { all: initial; ${TOKENS} }
 @media (prefers-color-scheme: dark) { :host { ${TOKENS_DARK} } }
@@ -136,7 +91,9 @@ ${CONTEXT_CSS}
   overflow: auto; padding: 0 var(--s3) var(--s3); display: grid; gap: var(--s3);
   scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
 }
-.head { display: flex; align-items: flex-start; gap: 12px; padding: var(--s3); }
+.head { display: flex; align-items: flex-start; gap: 12px; padding: var(--s3); cursor: grab; touch-action: none; user-select: none; }
+.card.dragging .head { cursor: grabbing; }
+.tool { cursor: pointer; }
 .badge {
   flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: var(--text);
 }
@@ -298,6 +255,8 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   // Code a reply came with (code mode), kept beside its turn so re-opening the chat still shows it.
   const chatCode = new WeakMap<ChatTurn, string>();
   let chatBusy = false;
+  // Where the user dragged the card to. Kept in memory so the next card opens in the same spot.
+  let dragged: { left: number; top: number } | null = null;
   let chatSession = 0;
 
   const announce = (s: string) => (live.textContent = s);
@@ -376,8 +335,52 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     node.addEventListener('keydown', (e) => {
       if ((e as KeyboardEvent).key === 'Escape') o.onClose();
     });
+    const head = node.querySelector<HTMLElement>('.head');
+    if (head) makeDraggable(node, head);
     return node;
   }
+
+  /** Put the card where the user left it, kept inside the window. */
+  function place(node: HTMLElement) {
+    if (!dragged) return;
+    const r = node.getBoundingClientRect();
+    const left = Math.min(Math.max(0, dragged.left), Math.max(0, window.innerWidth - r.width));
+    const top = Math.min(Math.max(0, dragged.top), Math.max(0, window.innerHeight - r.height));
+    dragged = { left, top };
+    node.style.left = `${left}px`;
+    node.style.top = `${top}px`;
+    node.style.right = 'auto';
+    node.style.bottom = 'auto';
+  }
+
+  /** Drag the card by its header. The buttons in it still just click. */
+  function makeDraggable(node: HTMLElement, head: HTMLElement) {
+    let from: { x: number; y: number; left: number; top: number } | null = null;
+    head.addEventListener('pointerdown', (e) => {
+      const p = e as PointerEvent;
+      if (p.button > 0 || (p.target as Element).closest('button')) return;
+      const r = node.getBoundingClientRect();
+      from = { x: p.clientX, y: p.clientY, left: r.left, top: r.top };
+      head.setPointerCapture?.(p.pointerId);
+      node.classList.add('dragging');
+    });
+    head.addEventListener('pointermove', (e) => {
+      if (!from) return;
+      const p = e as PointerEvent;
+      dragged = { left: from.left + p.clientX - from.x, top: from.top + p.clientY - from.y };
+      place(node);
+    });
+    const stop = () => {
+      from = null;
+      node.classList.remove('dragging');
+    };
+    head.addEventListener('pointerup', stop);
+    head.addEventListener('pointercancel', stop);
+  }
+  // A smaller window must not leave the card off screen.
+  window.addEventListener('resize', () => {
+    if (card) place(card);
+  });
 
   function show(next: HTMLElement, focus: string | null = 'button.primary, button') {
     asking = false;
@@ -386,6 +389,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     if (card) card.replaceWith(next);
     else root.append(next);
     card = next;
+    place(next);
     syncLauncher();
     if (!focus) return;
     // First selector that matches wins (a selector list would pick DOM order instead).
@@ -596,7 +600,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   }
 
   // ---- Code mode: the reply carries code. Text nodes only, plus a Copy button. ----
-  function codeBlock(code: string) {
+  function codeBlock(code: string, label = 'Code') {
     const codeEl = el('code', { text: code });
     const note = el('span', { class: 'copy-note', attrs: { role: 'status' } });
     const copy = async () => {
@@ -615,7 +619,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
       }
     };
     return el('div', { class: 'code-block', attrs: { 'data-testid': 'code' } }, [
-      el('p', { class: 'label' }, [icon('code', 14), document.createTextNode('Code')]),
+      el('p', { class: 'label' }, [icon('code', 14), document.createTextNode(label)]),
       el('pre', { class: 'answer', attrs: { tabindex: '0', 'aria-label': 'Suggested code' } }, [
         codeEl,
       ]),
@@ -652,7 +656,15 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     const message = (turn: ChatTurn, code = chatCode.get(turn)) =>
       el('div', { class: `msg ${turn.role}` }, [
         el('p', { class: 'who', text: turn.role === 'user' ? 'You' : 'Clippy' }),
-        el('p', { class: 'bubble', text: turn.text }),
+        // Clippy's reply may hold one block of pseudocode: show it as a block, not as prose.
+        ...(turn.role === 'assistant'
+          ? splitReply(turn.text)
+          : [{ kind: 'text', text: turn.text }]
+        ).map((p) =>
+          p.kind === 'pseudocode'
+            ? codeBlock(p.text, 'Pseudocode')
+            : el('p', { class: 'bubble', text: p.text }),
+        ),
         code ? codeBlock(code) : null,
       ]);
     const toEnd = () => {
@@ -712,7 +724,11 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
         if (res.code) chatCode.set(answer, res.code);
         chatTurns.push(answer);
         list.append(message(answer));
-        announce(`Clippy: ${res.reply}`);
+        announce(
+          `Clippy: ${splitReply(res.reply)
+            .map((p) => p.text)
+            .join(' ')}`,
+        );
       } else {
         // Take the message back so the user can send it again, and say what went wrong.
         chatTurns.pop();
