@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHandler, type Deps, type LogEntry } from './handler';
-import { buildChatMessages, buildMessages, defuse } from './prompt';
+import { buildChatMessages, buildMessages, defuse, pseudocodeAllowed } from './prompt';
 import { MAX_CODE_CHARS, MAX_CONTEXT_CHARS, MAX_RUN_RESULT_CHARS } from './schema';
 import {
   GeminiProvider,
+  limitFences,
   normalise,
   normaliseChat,
   OpenAIProvider,
@@ -999,6 +1000,82 @@ describe('chat', () => {
         expect(system).not.toContain('"code"');
         expect(system).not.toContain('Code mode is ON');
       }
+    });
+
+    describe('pseudocode', () => {
+      const turns = (n: number) =>
+        Array.from({ length: n * 2 - 1 }, (_, i) => ({
+          role: i % 2 === 0 ? ('user' as const) : ('assistant' as const),
+          text: `message ${i}`,
+        }));
+
+      it('never gives real code of any kind when code mode is off', () => {
+        for (const n of [1, 4, 5, 8]) {
+          const { system } = build({ messages: turns(n) });
+          expect(system).toContain('Never write the full solution');
+          expect(system).toContain('Never give');
+          expect(system).toContain('no code\n  block');
+          expect(system).not.toContain('Code mode is ON');
+        }
+      });
+
+      it('holds pseudocode back until they have sent five messages', () => {
+        for (const n of [1, 2, 4]) {
+          const { system } = build({ messages: turns(n) });
+          expect(system).toContain('No pseudocode yet');
+          expect(system).not.toContain('you may show the approach as pseudocode');
+        }
+      });
+
+      it('allows pseudocode from the fifth message, only if they are still stuck', () => {
+        for (const n of [5, 6]) {
+          const { system } = build({ messages: turns(n) });
+          expect(system).not.toContain('No pseudocode yet');
+          expect(system).toContain('you may show the approach as pseudocode');
+          expect(system).toContain('If, and only if, they are still');
+          expect(system).toContain('Real code is still never allowed');
+        }
+      });
+
+      it('says nothing about pseudocode in code mode', () => {
+        const { system } = build({ allowCode: true, messages: turns(6) });
+        expect(system).not.toContain('pseudocode');
+      });
+    });
+
+    describe('fences in a reply', () => {
+      const PSEUDO = '```\nfor each element:\n  if seen: return it\n```';
+      it('are removed unless pseudocode is allowed, and then one block may stay', () => {
+        const reply = `Think of it like this.\n${PSEUDO}\nTry that.`;
+        expect(limitFences(reply, false)).toBe('Think of it like this.\n\nTry that.');
+        expect(limitFences(reply, true)).toBe(reply);
+      });
+
+      it('keeps only the first block, drops oversized and cut-off ones', () => {
+        expect(limitFences(`a\n${PSEUDO}\nb\n${PSEUDO}`, true)).toBe(`a\n${PSEUDO}\nb`);
+        const long = `\`\`\`\n${'x'.repeat(1001)}\n\`\`\``;
+        expect(limitFences(`a ${long} b`, true)).toBe('a  b');
+        expect(limitFences('start\n```\nfor each x:', true)).toBe('start');
+        expect(limitFences('plain text', false)).toBe('plain text');
+      });
+
+      it('normaliseChat applies it, but leaves code mode replies alone', () => {
+        const raw = { reply: `Here.\n${PSEUDO}` };
+        expect(normaliseChat(raw, false, false).reply).toBe('Here.');
+        expect(normaliseChat(raw, false, true).reply).toBe(`Here.\n${PSEUDO}`);
+        expect(normaliseChat(raw, true, false).reply).toBe(`Here.\n${PSEUDO}`);
+        expect(() => normaliseChat({ reply: PSEUDO }, false, false)).toThrow();
+      });
+
+      it('pseudocodeAllowed needs five messages and code mode off', () => {
+        const msgs = (n: number) =>
+          Array.from({ length: n }, () => ({ role: 'user' as const, text: 'hm' }));
+        const req = (n: number, allowCode?: boolean) =>
+          ({ messages: msgs(n), ...(allowCode === undefined ? {} : { allowCode }) }) as never;
+        expect(pseudocodeAllowed(req(4))).toBe(false);
+        expect(pseudocodeAllowed(req(5))).toBe(true);
+        expect(pseudocodeAllowed(req(5, true))).toBe(false);
+      });
     });
 
     it('lets it return code when allowCode is true', () => {

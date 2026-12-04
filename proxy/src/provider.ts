@@ -9,7 +9,7 @@ import {
   type HintResponse,
   type ProxyRequest,
 } from './schema';
-import { buildChatMessages, buildMessages } from './prompt';
+import { buildChatMessages, buildMessages, pseudocodeAllowed } from './prompt';
 
 // The one place that knows about the LLM vendor. Swap provider = new class here.
 
@@ -114,12 +114,37 @@ export function normalise(raw: unknown, allowCode = false): HintResponse {
   return parsed.data;
 }
 
+/** The longest pseudocode block a chat reply may carry. */
+export const MAX_PSEUDOCODE_CHARS = 1000;
+
+/**
+ * Without code mode, a reply is prose. The one fenced block that may stay is the pseudocode block,
+ * and only once `pseudocode` is allowed; every other fence (or a cut-off one) is removed, whatever
+ * the model was told. Code mode is left alone: its code travels in `code`.
+ */
+export function limitFences(reply: string, pseudocode: boolean): string {
+  let kept = 0;
+  const out = reply.replace(/```[^\n]*\n?([\s\S]*?)```/g, (whole, body: string) => {
+    if (!pseudocode || kept >= 1 || body.length > MAX_PSEUDOCODE_CHARS) return '';
+    kept++;
+    return whole;
+  });
+  // Whatever fences are left come in pairs, unless one was cut off: that last opening is dropped.
+  const odd = (out.match(/```/g) ?? []).length % 2 === 1;
+  return (odd ? out.slice(0, out.lastIndexOf('```')) : out).replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /** Same for a chat reply: trim, keep `code` only when allowed, then validate strictly. */
-export function normaliseChat(raw: unknown, allowCode = false): ChatResponse {
+export function normaliseChat(raw: unknown, allowCode = false, pseudocode = false): ChatResponse {
   const obj = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
   const code = allowCode ? cleanCode(obj.code) : undefined;
+  const text = typeof obj.reply === 'string' ? obj.reply : '';
   const parsed = ChatResponseSchema.safeParse({
-    reply: typeof obj.reply === 'string' ? obj.reply.trim().slice(0, MAX_CHAT_REPLY_CHARS) : '',
+    // Cut first, so a fence the cut leaves open is removed rather than shown.
+    reply: (allowCode
+      ? text.slice(0, MAX_CHAT_REPLY_CHARS)
+      : limitFences(text.slice(0, MAX_CHAT_REPLY_CHARS), pseudocode)
+    ).trim(),
     ...(code ? { code } : {}),
   });
   if (!parsed.success) throw new ProviderError('model returned an unusable shape', 502);
@@ -222,7 +247,7 @@ export class GeminiProvider implements LLMProvider {
       })),
       { maxOutputTokens: codeMode ? 4096 : 3072, responseSchema: geminiChatSchema(codeMode) },
     );
-    return normaliseChat(parseJson(text), codeMode);
+    return normaliseChat(parseJson(text), codeMode, pseudocodeAllowed(req));
   }
 }
 
@@ -339,7 +364,7 @@ export class OpenAIProvider implements LLMProvider {
       name: 'chat',
       schema: openAIChatSchema(codeMode),
     });
-    return normaliseChat(parseJson(content), codeMode);
+    return normaliseChat(parseJson(content), codeMode, pseudocodeAllowed(req));
   }
 }
 
