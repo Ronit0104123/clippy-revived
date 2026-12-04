@@ -17,11 +17,13 @@ python3 -m http.server 4321 --directory landing
 
 Then open http://localhost:4321. The page follows the system light or dark setting.
 
+## Chrome Web Store
+
+Every "Add to Chrome" button carries `data-store` and opens the listing,
+https://chromewebstore.google.com/detail/ggcegpejkclcoeaipolhkbfgkocjlkpa, in a new tab. If the listing moves, change those hrefs together.
+
 ## Before launch
 
-- **Chrome Web Store link.** Every "Add to Chrome" button carries `data-store` and points at
-  `https://chromewebstore.google.com/` for now. Replace those hrefs with the listing URL once it
-  is published.
 - **Share image.** There is no `og:image` yet; add a screenshot of the hero as `share.jpg` and
   reference it in the `<head>`.
 - **Canonical URL.** Uncomment the `<link rel="canonical">` once the page has a domain.
