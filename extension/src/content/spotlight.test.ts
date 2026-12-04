@@ -45,6 +45,16 @@ describe('finding the sentence', () => {
     );
   });
 
+  it('only looks in the problem statement when the page has one', () => {
+    const own = document.createElement('div');
+    own.setAttribute('data-track-load', 'description_content');
+    own.textContent = 'Return the number of subarrays.';
+    document.body.prepend(own);
+    expect(findQuote(document, 'contiguous subarray with')).toBeNull();
+    expect(findQuote(document, 'number of subarrays')?.toString()).toBe('number of subarrays');
+    own.remove();
+  });
+
   it('never matches inside the editor, and refuses tiny or missing text', () => {
     expect(findQuote(document, 'contiguous subarray here')).toBeNull();
     expect(findQuote(document, 'a')).toBeNull();

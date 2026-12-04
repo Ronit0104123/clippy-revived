@@ -1,4 +1,4 @@
-import { EDITOR_SELECTOR, findLineElement } from '../core/extract';
+import { EDITOR_SELECTOR, findLineElement, STATEMENT_SELECTOR } from '../core/extract';
 import { el } from '../ui/dom';
 
 // Lights up, on the page itself, what a hint is about: one line in the editor, one sentence in
@@ -30,11 +30,18 @@ const MAX_TEXT = 60_000;
 const MIN_QUOTE = 8;
 const SKIP = `${EDITOR_SELECTOR}, [data-clippy], script, style, noscript, textarea, input, [contenteditable]`;
 
-/** Where this exact sentence is on the page (spacing aside), outside the editor. */
+/**
+ * Where this exact sentence is in the problem (spacing aside). On LeetCode only the statement
+ * counts, so a quote never lands on the user's own code in another tab.
+ */
 export function findQuote(doc: Document, quote: string): Range | null {
   const want = quote.replace(/\s+/g, ' ').trim().toLowerCase();
   if (want.length < MIN_QUOTE) return null;
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const scope =
+    doc.querySelector(STATEMENT_SELECTOR) ??
+    (/(^|\.)leetcode\.com$/.test(location.hostname) ? null : doc.body);
+  if (!scope) return null;
+  const walker = doc.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   // One flat string, with the place each character came from.
   let flat = '';
   const from: Array<[Text, number]> = [];
