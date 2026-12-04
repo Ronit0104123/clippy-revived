@@ -91,6 +91,8 @@ export async function handleMessage(
       return save({ ...prefs, sensitivity: msg.level });
     case 'setPracticeMode':
       return save({ ...prefs, practiceMode: msg.mode });
+    case 'setCustomMinutes':
+      return save({ ...prefs, customMinutes: msg.minutes });
     case 'setAllowCode':
       return save({ ...prefs, allowCode: msg.allowed });
     case 'setAutoHints':

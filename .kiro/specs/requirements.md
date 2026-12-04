@@ -32,7 +32,8 @@ different signals and settings, so articles and other sites are deferred; the de
 keeps the article config but the manifest does not match those sites.
 
 Struggle on LeetCode is judged against a per-difficulty time budget
-(docs/leetcode-budgets.md), with a Practice / Interview pace setting.
+(docs/leetcode-budgets.md), with a Practice / Interview / Custom setting. Custom is one time
+for every problem (5 to 60 min): Clippy asks then, or sooner if runs keep failing or the code is clearly broken.
 
 ## Page types and struggle signals
 

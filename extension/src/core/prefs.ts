@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CUSTOM_MINUTES } from './leetcode';
 import type { FeedbackAction, PageType, Status } from '../shared/messages';
 
 // Snooze / suppression / calibration store — pure. The background injects storage.
@@ -20,7 +21,14 @@ export const PrefsSchema = z.object({
     .object({ coding: scale, article: scale, video: scale, generic: scale })
     .catch({ coding: 1, article: 1, video: 1, generic: 1 }),
   sensitivity: z.union([z.literal(0), z.literal(1), z.literal(2)]).catch(1),
-  practiceMode: z.enum(['practice', 'interview']).catch('practice'),
+  practiceMode: z.enum(['practice', 'interview', 'custom']).catch('practice'),
+  /** Custom style: ask after this many minutes on any problem. */
+  customMinutes: z
+    .number()
+    .int()
+    .min(CUSTOM_MINUTES.min)
+    .max(CUSTOM_MINUTES.max)
+    .catch(CUSTOM_MINUTES.default),
   autoHosts: z.array(z.string().min(1).max(253)).max(MAX_HOSTS).catch([]),
   /** Code mode: replies may include full code. Off unless the user turns it on. */
   allowCode: z.boolean().catch(false),
@@ -43,6 +51,7 @@ export function statusFor(p: Prefs, host: string | undefined, now: number): Stat
     scale: { ...p.scale },
     sensitivity: p.sensitivity,
     practiceMode: p.practiceMode,
+    customMinutes: p.customMinutes,
     allowCode: p.allowCode,
     blockedHosts: [...p.suppressedHosts],
     autoHints: host !== undefined && p.autoHosts.includes(host),

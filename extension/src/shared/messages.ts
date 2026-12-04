@@ -43,6 +43,9 @@ export type HintLevel = z.infer<typeof HintLevelSchema>;
 
 export const DifficultySchema = z.enum(['easy', 'medium', 'hard']);
 export const PracticeModeSchema = z.enum(['practice', 'interview']);
+/** The setting. Custom is one time for every problem; the hint service only hears practice. */
+export const PracticeStyleSchema = z.enum(['practice', 'interview', 'custom']);
+const CustomMinutesSchema = z.number().int().min(5).max(60);
 
 /** What the model is told about the problem so the hint strength fits. */
 export const ProblemContextSchema = z.strictObject({
@@ -119,7 +122,8 @@ export const MessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('setSnooze'), on: z.boolean() }),
   z.strictObject({ type: z.literal('setSuppressed'), host, suppressed: z.boolean() }),
   z.strictObject({ type: z.literal('setSensitivity'), level: SensitivitySchema }),
-  z.strictObject({ type: z.literal('setPracticeMode'), mode: PracticeModeSchema }),
+  z.strictObject({ type: z.literal('setPracticeMode'), mode: PracticeStyleSchema }),
+  z.strictObject({ type: z.literal('setCustomMinutes'), minutes: CustomMinutesSchema }),
   // Code mode: replies may include full code. Popup only: a page can never turn it on.
   z.strictObject({ type: z.literal('setAllowCode'), allowed: z.boolean() }),
   // popup names the host; content may only change its own tab's host
@@ -156,7 +160,8 @@ export const StatusSchema = z.strictObject({
   suppressed: z.boolean(),
   scale: ScaleSchema,
   sensitivity: SensitivitySchema,
-  practiceMode: PracticeModeSchema,
+  practiceMode: PracticeStyleSchema,
+  customMinutes: CustomMinutesSchema,
   /** Code mode is on: replies may include full code. */
   allowCode: z.boolean(),
   blockedHosts: z.array(host).max(500),
@@ -190,6 +195,7 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
   setSuppressed: ['popup'],
   setSensitivity: ['popup'],
   setPracticeMode: ['popup'],
+  setCustomMinutes: ['popup'],
   setAllowCode: ['popup'],
   setAutoHints: ['popup', 'content'],
   resetLearning: ['popup'],

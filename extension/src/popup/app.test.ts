@@ -47,6 +47,12 @@ function fake(overrides: Partial<PopupApi> = {}) {
         case 'setEnabled':
           prefs = { ...prefs, enabled: m.enabled };
           break;
+        case 'setPracticeMode':
+          prefs = { ...prefs, practiceMode: m.mode };
+          break;
+        case 'setCustomMinutes':
+          prefs = { ...prefs, customMinutes: m.minutes };
+          break;
         case 'setAllowCode':
           prefs = { ...prefs, allowCode: m.allowed };
           break;
@@ -304,6 +310,28 @@ describe('popup: LeetCode problem', () => {
     q<HTMLInputElement>('#practice-interview')!.click();
     await flush();
     expect(calls).toContainEqual({ type: 'setPracticeMode', mode: 'interview' });
+  });
+
+  it('custom shows one time for every problem, kept between 5 and 60 min', async () => {
+    const { api, calls } = fake();
+    await mountPopup(root, api).init();
+    openSettings();
+    expect(q('#custom-minutes')).toBeNull();
+    q<HTMLInputElement>('#practice-custom')!.click();
+    await flush();
+    const box = q<HTMLInputElement>('#custom-minutes')!;
+    expect(box.value).toBe('30');
+    for (const [typed, saved] of [
+      ['45', 45],
+      ['90', 60],
+      ['2', 5],
+    ] as const) {
+      const input = q<HTMLInputElement>('#custom-minutes')!;
+      input.value = typed;
+      input.dispatchEvent(new Event('change'));
+      await flush();
+      expect(calls).toContainEqual({ type: 'setCustomMinutes', minutes: saved });
+    }
   });
 });
 

@@ -121,7 +121,7 @@ const MAX_EVIDENCE = 20;
 
 type Timed<S extends Signal = Signal> = { at: number; signal: S };
 type Level = { at: number; ms: number; region?: number };
-type Task = { at: number; ms: number; budgetMs: number };
+type Task = { at: number; ms: number; budgetMs: number; exact: boolean };
 
 export type Evaluation = {
   score: StruggleScore;
@@ -179,7 +179,7 @@ export function createDetector(
         return;
       case 'timeOnTask':
         if (ok(signal.ms) && signal.budgetMs > 0)
-          task = { at: now, ms: signal.ms, budgetMs: signal.budgetMs };
+          task = { at: now, ms: signal.ms, budgetMs: signal.budgetMs, exact: !!signal.exact };
         return;
       case 'offTrack':
         offTrack =
@@ -208,6 +208,7 @@ export function createDetector(
     parts: number[];
     failed: number;
     ratio: number | null;
+    exact: boolean;
     rewrites: number;
     off: boolean;
   } {
@@ -299,13 +300,14 @@ export function createDetector(
       parts,
       failed,
       ratio,
+      exact: !!task?.exact,
       rewrites,
       off,
     };
   }
 
   function evaluate(now: number): Evaluation {
-    const { score, parts, failed, ratio, rewrites, off } = compute(now);
+    const { score, parts, failed, ratio, exact, rewrites, off } = compute(now);
     const threshold = round(config.threshold * scale);
     const strongest = Math.max(0, ...parts);
     const wrongWay =
@@ -313,7 +315,11 @@ export function createDetector(
     let struggling =
       score.score >= threshold &&
       (wrongWay || parts.length >= config.minKinds || strongest >= threshold * config.strongSingle);
-    if (config.time && ratio !== null) {
+    if (config.time && ratio !== null && exact) {
+      // The user picked this time: quiet before it unless clearly going the wrong way, then ask.
+      if (ratio < 1 && !wrongWay) struggling = false;
+      if (ratio >= 1) struggling = true;
+    } else if (config.time && ratio !== null) {
       // Give people room to think before interrupting; but well past budget, ask anyway.
       if (ratio < config.time.minRatio && !wrongWay) struggling = false;
       if (ratio >= config.time.overRatio * scale) struggling = true;

@@ -113,6 +113,9 @@ button.btn:disabled { opacity: .5; cursor: not-allowed; }
 /* segmented radio */
 .segmented { display: grid; grid-template-columns: repeat(3, 1fr); padding: 2px; border-radius: var(--radius); background: var(--surface-2); }
 .segmented.two { grid-template-columns: 1fr 1fr; }
+.minutes { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text); }
+.minutes input { width: 64px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font: inherit; }
+.minutes input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .segmented label { position: relative; cursor: pointer; }
 .segmented input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .segmented span {

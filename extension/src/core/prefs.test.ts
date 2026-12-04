@@ -21,9 +21,19 @@ describe('parsePrefs', () => {
       scale: { coding: 1, article: 1, video: 1, generic: 1 },
       sensitivity: 1,
       practiceMode: 'practice',
+      customMinutes: 30,
       autoHosts: [],
       allowCode: false,
     });
+  });
+
+  it('keeps a custom time from 5 to 60 minutes, else falls back to 30', () => {
+    expect(parsePrefs({ practiceMode: 'custom', customMinutes: 45 })).toMatchObject({
+      practiceMode: 'custom',
+      customMinutes: 45,
+    });
+    for (const bad of [4, 61, 12.5, '20', null])
+      expect(parsePrefs({ customMinutes: bad }).customMinutes).toBe(30);
   });
 
   describe('allowCode', () => {

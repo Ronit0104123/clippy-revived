@@ -1,14 +1,14 @@
 import {
   applyResult,
-  budgetMs,
   type Difficulty,
   isStale,
   newProgress,
   parseDifficulty,
-  type PracticeMode,
+  type PracticeStyle,
   type Progress,
   ProgressSchema,
   tickProgress,
+  timing,
 } from '../core/leetcode';
 import type { Signal } from '../core/signals';
 
@@ -53,7 +53,8 @@ export async function createProblemTracker(slug: string) {
 
   return {
     get: () => p,
-    budget: (mode: PracticeMode) => budgetMs(mode, p.difficulty),
+    timing: (style: PracticeStyle, customMinutes: number) =>
+      timing(style, p.difficulty, customMinutes),
     onSignal(s: Signal) {
       if (s.kind === 'failedRun') p = applyResult(p, { passed: false, submitted: false });
       else if (s.kind === 'progress')

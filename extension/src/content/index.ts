@@ -1,7 +1,7 @@
 import { classifyPage } from '../core/classifier';
 import { createDetector, type Detector } from '../core/detector';
 import { buildVideoContext, extractContext } from '../core/extract';
-import { problemSlug } from '../core/leetcode';
+import { CUSTOM_MINUTES, problemSlug } from '../core/leetcode';
 import { blockedReason, effectiveScale } from '../core/prefs';
 import type { Signal } from '../core/signals';
 import { localTip } from '../core/tips';
@@ -72,6 +72,8 @@ async function main() {
 
   const reason = () => (status ? blockedReason(status, Date.now()) : 'off');
   const mode = () => status?.practiceMode ?? 'practice';
+  const time = (pr: ProblemTracker) =>
+    pr.timing(mode(), status?.customMinutes ?? CUSTOM_MINUTES.default);
 
   const emit = (signal: Signal) => {
     if (reason()) return; // off / snoozed / suppressed: collect nothing
@@ -137,7 +139,7 @@ async function main() {
                   difficulty: p.difficulty,
                   minutes: Math.floor(p.activeMs / 60_000),
                   failedRuns: p.failedRuns,
-                  practiceMode: mode(),
+                  practiceMode: mode() === 'interview' ? 'interview' : 'practice',
                 },
               }
             : {}),
@@ -249,7 +251,7 @@ async function main() {
             slug: p.slug,
             difficulty: p.difficulty,
             activeMs: p.activeMs,
-            budgetMs: problem?.budget(mode()) ?? 0,
+            budgetMs: problem ? time(problem).budgetMs : 0,
             failedRuns: p.failedRuns,
             solved: p.solved,
           }
@@ -304,7 +306,8 @@ async function main() {
         document.visibilityState === 'visible',
         collectors.lastActivity(),
       );
-      emit({ kind: 'timeOnTask', ms: p.activeMs, budgetMs: problem.budget(mode()) });
+      const t = time(problem);
+      emit({ kind: 'timeOnTask', ms: p.activeMs, budgetMs: t.budgetMs, exact: t.exact });
     }
 
     widget.setLauncher(!blocked && (pageType === 'coding' || pageType === 'video'));

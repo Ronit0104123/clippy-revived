@@ -305,6 +305,41 @@ describe('a signal stamped just after the tick started', () => {
   });
 });
 
+describe('a custom time picked by the user', () => {
+  const run = (
+    minutes: number,
+    extra: (d: ReturnType<typeof createDetector>, now: number) => void,
+  ) => {
+    const d = createDetector('coding');
+    const t0 = 1_000_000;
+    for (let s = 0; s <= minutes * 60 + 60; s += 1) {
+      const now = t0 + s * 1000;
+      extra(d, now);
+      d.push({ kind: 'timeOnTask', ms: s * 1000, budgetMs: minutes * 60_000, exact: true }, now);
+      if (d.shouldPrompt(now)) return s;
+    }
+    return null;
+  };
+
+  it('asks right when that time is reached, not before, even while idle', () => {
+    const at = run(10, (d, now) => d.push({ kind: 'idle', ms: 5 * 60_000 }, now));
+    expect(at).toBeGreaterThanOrEqual(600);
+    expect(at).toBeLessThanOrEqual(612);
+  });
+
+  it('still asks sooner when runs keep failing', () => {
+    let fails = 0;
+    const at = run(30, (d, now) => {
+      if (fails < 3 && (now / 1000) % 60 === 0) {
+        fails++;
+        d.push({ kind: 'failedRun' }, now);
+      }
+    });
+    expect(at).not.toBeNull();
+    expect(at!).toBeLessThan(30 * 60);
+  });
+});
+
 describe('detector: wrong direction', () => {
   const time = (ms: number) => ({ kind: 'timeOnTask' as const, ms, budgetMs: 35 * MIN });
 
