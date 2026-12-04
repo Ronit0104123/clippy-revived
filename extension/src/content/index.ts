@@ -5,6 +5,7 @@ import { CUSTOM_MINUTES, problemSlug } from '../core/leetcode';
 import { blockedReason, effectiveScale } from '../core/prefs';
 import type { Signal } from '../core/signals';
 import { localTip } from '../core/tips';
+import { isBuiltInSite } from '../shared/sites';
 import {
   type AskNowResult,
   type PageType,
@@ -56,8 +57,19 @@ const RECENT_MAX = 6;
 const ASKED_TIP_MS = 8_000;
 const CODE_MODE_NOTE = 'Code mode is on: a level 3 reply can include the full code';
 
+/** Set while a copy runs here, so the popup starting Clippy can't start a second one. */
+const RUNNING = '__clippyRunning';
+type Flag = { [RUNNING]?: boolean };
+
+/** Only LeetCode problems and YouTube videos. Elsewhere on those sites Clippy stays silent. */
+const helpsHere = () => isBuiltInSite(location.href);
+const pageTypeHere = () => (helpsHere() ? classifyPage(location.href, probeDom()) : 'generic');
+
 async function main() {
   if (chrome.extension.inIncognitoContext) return;
+  const flag = globalThis as Flag;
+  if (flag[RUNNING]) return;
+  flag[RUNNING] = true;
 
   let status: Status | null = null;
   let pageType: PageType = 'generic';
@@ -99,7 +111,7 @@ async function main() {
     const slug = type === 'coding' ? problemSlug(location.href) : null;
     problem = slug ? await createProblemTracker(slug) : null;
     video = type === 'video' ? createVideoTracker() : null;
-    collectors = startCollectors(type, emit);
+    collectors = helpsHere() ? startCollectors(type, emit) : null;
   };
 
   // One closed shadow root holds both the card and the debug overlay.
@@ -190,6 +202,7 @@ async function main() {
   function askNow(): AskNowResult {
     const blocked = reason();
     if (blocked) return { ok: false, reason: blocked };
+    if (!helpsHere()) return { ok: false, reason: 'no_page' };
     if (widget.isOpen()) return { ok: false, reason: 'busy' };
     const now = Date.now();
     const ev = detector.evaluate(now);
@@ -219,7 +232,7 @@ async function main() {
   }
 
   await refreshStatus();
-  await setup(classifyPage(location.href, probeDom()));
+  await setup(pageTypeHere());
   void pruneStaleProgress();
 
   // Settings changes from the popup apply immediately, no reload needed.
@@ -276,6 +289,7 @@ async function main() {
       collectors?.stop();
       spotlight.hide();
       host.remove();
+      flag[RUNNING] = false;
       return;
     }
     if (busy) return; // a setup() is still loading progress
@@ -284,7 +298,7 @@ async function main() {
 
     // SPA navigation (LeetCode switches problems without reloading) or a
     // late-loading editor: re-classify and start fresh for the new problem.
-    const type = classifyPage(location.href, probeDom());
+    const type = pageTypeHere();
     if (location.href !== url || (ticks % 5 === 0 && type !== pageType)) {
       const slugChanged = problemSlug(location.href) !== problemSlug(url);
       url = location.href;
@@ -297,7 +311,7 @@ async function main() {
       }
     }
 
-    const blocked = reason();
+    const blocked = reason() ?? (helpsHere() ? null : 'off');
     if (!blocked) collectors?.tick(now); // off or snoozed: don't even look
     if (!blocked) video?.tick();
     if (problem && !blocked && collectors) {
@@ -322,7 +336,7 @@ async function main() {
     }
 
     renderHud(
-      status?.debug
+      status?.debug && helpsHere()
         ? {
             pageType,
             reason: blocked,
