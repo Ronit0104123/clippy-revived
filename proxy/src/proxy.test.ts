@@ -9,6 +9,7 @@ import {
   ProviderError,
   selectProvider,
   type LLMProvider,
+  openAILimits,
 } from './provider';
 import { bindingLimiter, createRateLimiter } from './ratelimit';
 
@@ -808,5 +809,21 @@ describe('code mode', () => {
       await h(post({ ...body, level: 3, allowCode: true }));
       expect(JSON.stringify(entries)).not.toContain('nums.index');
     });
+  });
+});
+
+describe('OpenAI request limits per model', () => {
+  it('newer models get a thinking budget and no temperature', () => {
+    for (const m of ['gpt-5.4-mini', 'gpt-5', 'o3']) {
+      const l = openAILimits(m, false);
+      expect(l).toEqual({ max_completion_tokens: 4000, reasoning_effort: 'low' });
+      expect(l).not.toHaveProperty('temperature');
+    }
+    expect(openAILimits('gpt-5.4-mini', true)).toMatchObject({ max_completion_tokens: 6000 });
+  });
+
+  it('older models keep temperature and max_tokens', () => {
+    expect(openAILimits('gpt-4o-mini', false)).toEqual({ temperature: 0.4, max_tokens: 600 });
+    expect(openAILimits('gpt-4o-mini', true)).toEqual({ temperature: 0.4, max_tokens: 1800 });
   });
 });

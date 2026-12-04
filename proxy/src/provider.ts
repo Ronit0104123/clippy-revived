@@ -182,6 +182,16 @@ export function openAISchema(codeMode: boolean) {
     : OPENAI_SCHEMA;
 }
 
+/**
+ * Newer models (GPT-5 and the o-series) think before answering. They take max_completion_tokens,
+ * which also covers that thinking, and they refuse a custom temperature.
+ */
+export function openAILimits(model: string, withCode: boolean) {
+  if (/^(gpt-5|o\d)/.test(model))
+    return { max_completion_tokens: withCode ? 6000 : 4000, reasoning_effort: 'low' };
+  return { temperature: 0.4, max_tokens: withCode ? 1800 : 600 };
+}
+
 export class OpenAIProvider implements LLMProvider {
   constructor(
     private readonly apiKey: string,
@@ -199,8 +209,7 @@ export class OpenAIProvider implements LLMProvider {
         body: JSON.stringify({
           model: this.model,
           messages: buildMessages(req),
-          temperature: 0.4,
-          max_tokens: codeAllowedInReply(req) ? 1800 : 600,
+          ...openAILimits(this.model, codeAllowedInReply(req)),
           response_format: {
             type: 'json_schema',
             json_schema: {
