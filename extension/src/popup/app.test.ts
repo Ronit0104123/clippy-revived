@@ -67,6 +67,7 @@ function fake(overrides: Partial<PopupApi> = {}) {
     activeTab: async () => ({ id: 1, url: 'https://leetcode.com/problems/two-sum/' }),
     tabState: async () => tabState,
     reloadTab: async () => {},
+    startTab: async () => false,
     askNow: async () => ({ ok: true }),
     now: () => NOW,
     version: '0.1.0',
@@ -172,7 +173,17 @@ describe('popup: main toggle', () => {
     expect(q('[role="alert"]')?.textContent).toMatch(/isn't responding/);
   });
 
-  it('offers a reload when a supported page has no content script yet', async () => {
+  it('starts Clippy itself on a page that was open before it, with no reload', async () => {
+    let started = false;
+    const startTab = vi.fn(async () => (started = true));
+    const { api } = fake({ tabState: async () => (started ? tabState : null), startTab });
+    await mountPopup(root, api).init();
+    expect(startTab).toHaveBeenCalledWith(1);
+    expect(q('[data-testid="tab-status"]')?.textContent).not.toBe('Reload to start');
+    expect(q('[data-focus="reload"]')).toBeNull();
+  });
+
+  it('offers a reload only when Chrome would not let it start', async () => {
     const reloadTab = vi.fn(async () => {});
     const { api } = fake({ tabState: async () => null, reloadTab });
     await mountPopup(root, api).init();

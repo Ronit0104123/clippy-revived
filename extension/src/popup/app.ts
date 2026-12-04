@@ -25,6 +25,8 @@ export type PopupApi = {
   tabState: (tabId: number) => Promise<TabState | null>;
   askNow: (tabId: number) => Promise<AskNowResult>;
   reloadTab: (tabId: number) => Promise<void>;
+  /** Add Clippy to a tab that has none yet. False if Chrome refused. */
+  startTab: (tabId: number) => Promise<boolean>;
   now: () => number;
   version: string;
 };
@@ -91,6 +93,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   let asking = false;
   let askNote: string | null = null;
   let advancedOpen = false;
+  let starting: 'no' | 'trying' | 'failed' = 'no';
 
   const time = (ms: number) =>
     new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -301,6 +304,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         asleep: true,
         action: main('Turn on here', 'turn-on-here', () => void setSite(true)),
       };
+    if (!tab && starting === 'trying') return { title: 'Starting Clippy on this page…' };
     if (!tab)
       return {
         title: 'Reload to start',
@@ -795,6 +799,22 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         ? { state: 'ready', value: r.status }
         : { state: 'error', message: r.ok ? 'no status' : r.error };
     tab = tabId !== undefined ? await api.tabState(tabId) : null;
+    lastTabSig = JSON.stringify(tab);
+    render();
+    if (!tab && kind === 'builtin' && tabId !== undefined) await start(tabId);
+  }
+
+  /** The page was open before Clippy: add it now instead of asking for a reload. */
+  async function start(id: number) {
+    starting = 'trying';
+    render();
+    if (await api.startTab(id)) {
+      for (let i = 0; i < 20 && !tab; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        tab = await api.tabState(id);
+      }
+    }
+    starting = tab ? 'no' : 'failed';
     lastTabSig = JSON.stringify(tab);
     render();
   }

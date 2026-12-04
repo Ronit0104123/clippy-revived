@@ -32,6 +32,18 @@ const api: PopupApi = {
     }
   },
   reloadTab: (tabId) => chrome.tabs.reload(tabId),
+  // Clicking the toolbar button lets the popup add Clippy to this one tab (activeTab), so a
+  // tab that was open before Clippy was installed or updated works without a reload.
+  async startTab(tabId) {
+    const files = chrome.runtime.getManifest().content_scripts?.[0]?.js ?? [];
+    if (!files.length) return false;
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files });
+      return true;
+    } catch {
+      return false;
+    }
+  },
   now: Date.now,
   version: chrome.runtime.getManifest().version,
 };
