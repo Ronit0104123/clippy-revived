@@ -4,3 +4,6 @@ build
 .wrangler
 package-lock.json
 *.webm
+
+# Google Search Console verification files must stay byte-for-byte
+landing/google*.html
