@@ -87,6 +87,58 @@ describe('extractContext', () => {
     );
   });
 
+  describe('the whole file from Monaco', () => {
+    const visibleOnly = `
+      <div class="monaco-editor" data-mode-id="python">
+        <div class="margin-view-overlays"><div style="top:0px"><div class="line-numbers">1</div></div></div>
+        <div class="view-lines"><div class="view-line" style="top:0px">def f(x):</div></div>
+      </div>`;
+    // What content/page-code.iife.ts does in the page's world when it hears the request.
+    const answerWith = (doc: Document, text: string | null) =>
+      doc.addEventListener('clippy:read-code', () => {
+        if (text === null) doc.documentElement.removeAttribute('data-clippy-code');
+        else doc.documentElement.setAttribute('data-clippy-code', text);
+      });
+
+    it('prefers the model, so lines scrolled out of view are still sent', () => {
+      const doc = page(visibleOnly);
+      answerWith(doc, 'def f(x):\r\n    y = x + 1\n    return y\n');
+      const r = extractContext(doc, 'coding', { isVisible: visible });
+      expect(r.code).toBe('1: def f(x):\n2:     y = x + 1\n3:     return y\n4:');
+      expect(r.language).toBe('python');
+    });
+
+    it('still redacts and caps what it reads', () => {
+      const doc = page(visibleOnly);
+      answerWith(doc, 'k = "sk-abcdefghijklmnopqrstuvwxyz123456"\n' + 'x = 1\n'.repeat(5000));
+      const r = extractContext(doc, 'coding', { isVisible: visible });
+      expect(r.code).toContain('1: k = "[secret]"');
+      expect(r.code).not.toContain('sk-abcdef');
+      expect(r.truncated).toBe(true);
+    });
+
+    it('falls back to the lines on screen when there is no answer', () => {
+      const doc = page(visibleOnly);
+      answerWith(doc, null);
+      expect(extractContext(doc, 'coding', { isVisible: visible }).code).toBe('1: def f(x):');
+      // No helper at all (other sites, tests): same.
+      expect(extractContext(page(visibleOnly), 'coding', { isVisible: visible }).code).toBe(
+        '1: def f(x):',
+      );
+    });
+
+    it('asks again every time, so a stale answer is never used', () => {
+      const doc = page(visibleOnly);
+      let text = 'a = 1';
+      doc.addEventListener('clippy:read-code', () =>
+        doc.documentElement.setAttribute('data-clippy-code', text),
+      );
+      expect(extractContext(doc, 'coding', { isVisible: visible }).code).toBe('1: a = 1');
+      text = 'a = 2';
+      expect(extractContext(doc, 'coding', { isVisible: visible }).code).toBe('1: a = 2');
+    });
+  });
+
   it('reports the language only when the editor says so, and only if it is a safe id', () => {
     const ed = (attr: string) =>
       page(

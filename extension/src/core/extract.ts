@@ -122,10 +122,28 @@ export function findLineElement(doc: Document, n: number): HTMLElement | null {
   return editor.querySelectorAll<HTMLElement>('.cm-line, .CodeMirror-line')[n - 1] ?? null;
 }
 
+/**
+ * The whole file from Monaco, if the page-world helper (content/page-code.iife.ts) is there to give it.
+ * Monaco draws only the lines in view, so the DOM alone misses the rest of a long solution.
+ * The request is a DOM event and the answer an attribute, so this stays a plain DOM read.
+ */
+function monacoModelText(doc: Document): string | null {
+  doc.dispatchEvent(new CustomEvent('clippy:read-code'));
+  return doc.documentElement.getAttribute('data-clippy-code');
+}
+
 export function readEditor(doc: Document): EditorRead | null {
   const editor = doc.querySelector(EDITOR_SELECTOR);
   if (!editor) return null;
   const language = readLanguage(editor);
+  if (editor.classList.contains('monaco-editor')) {
+    const whole = monacoModelText(doc);
+    if (whole !== null)
+      return {
+        lines: whole.split(/\r?\n/).map((text, i) => ({ n: i + 1, text })),
+        language,
+      };
+  }
   const viewLines = [...editor.querySelectorAll<HTMLElement>('.view-line')];
   if (viewLines.length) return { lines: monacoLines(editor, viewLines), language };
   const plain = (texts: string[]): EditorRead => ({

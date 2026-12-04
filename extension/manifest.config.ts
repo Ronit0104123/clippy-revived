@@ -32,6 +32,14 @@ export default defineManifest(({ mode }) => ({
   },
   content_scripts: [
     {
+      // Lets the extension read the whole file from Monaco, which only draws the lines in view.
+      // It runs in the page's world, answers a single event and sends nothing anywhere.
+      matches: contentMatches(mode !== 'production').filter((m) => !m.includes('youtube.com')),
+      js: ['src/content/page-code.iife.ts'],
+      run_at: 'document_start',
+      world: 'MAIN',
+    },
+    {
       // Release builds get LeetCode + YouTube only; dev builds add localhost mock pages.
       matches: contentMatches(mode !== 'production'),
       js: ['src/content/index.ts'],
