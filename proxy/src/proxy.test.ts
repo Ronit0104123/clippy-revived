@@ -527,7 +527,7 @@ describe('provider router', () => {
     expect(url).toContain('/models/gemini-3.5-flash:generateContent');
   });
 
-  it('OpenAI model: OPENAI_MODEL, then MODEL, then gpt-4o-mini', async () => {
+  it('OpenAI model: OPENAI_MODEL, then MODEL, then gpt-5.4-mini', async () => {
     const bodies: string[] = [];
     const fetchFn = vi.fn(async (_u: unknown, init?: RequestInit) => {
       bodies.push(String(init?.body));
@@ -543,7 +543,7 @@ describe('provider router', () => {
     expect(bodies.map((b) => JSON.parse(b).model)).toEqual([
       'gpt-4.1-mini',
       'gpt-4o',
-      'gpt-4o-mini',
+      'gpt-5.4-mini',
     ]);
   });
 

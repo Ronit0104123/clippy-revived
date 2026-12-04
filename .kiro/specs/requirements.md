@@ -75,7 +75,7 @@ offers, because the user may be about to solve it. Hints come first; answers onl
 
 ## LLM usage policy
 
-- Gemini, or OpenAI gpt-4o-mini when no Gemini key is set, via a tiny Cloudflare Worker proxy
+- Gemini, or OpenAI gpt-5.4-mini when no Gemini key is set, via a tiny Cloudflare Worker proxy
   (keys in Worker secrets only).
 - Provider adapter: switching provider = changing model/endpoint in one place.
 - Minimize tokens: opt-in gated, text-only (no screenshots), ~3–4k char cap.

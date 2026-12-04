@@ -157,7 +157,7 @@ export class GeminiProvider implements LLMProvider {
 }
 
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
-const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+const DEFAULT_OPENAI_MODEL = 'gpt-5.4-mini';
 
 const OPENAI_SCHEMA = {
   type: 'object',
