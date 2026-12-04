@@ -16,6 +16,7 @@ decline, snooze for 30 minutes, or never be asked again on this site.
 - `activeTab` — access the current tab only, when the user interacts.
 - `storage` — store on/off state, snooze timestamps, per-host suppression.
 - `scripting` — inject the context extractor on sites the user opted in to.
+- `sidePanel` — lets the user choose a side panel instead of the popup; grants no site access.
 - **No broad host permissions.** Justification documented in README.
 - Passive detection needs a content script running _before_ any user gesture, which
   `activeTab` cannot provide, so content scripts are declared for

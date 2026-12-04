@@ -23,7 +23,7 @@ These rules are non-negotiable for every change in this repo.
 
 ## Permissions & CSP
 
-- Extension permissions are exactly: `activeTab`, `storage`, `scripting`. Adding any
+- Extension permissions are exactly: `activeTab`, `storage`, `scripting`, `sidePanel` (a UI surface only; no site access). Adding any
   other permission requires updating the README justification first.
 - Host access: static content-script `matches` only for the allow-list in
   requirements.md (LeetCode problems, YouTube watch pages, localhost). Never `<all_urls>`, no

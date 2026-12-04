@@ -20,12 +20,13 @@ Worker, which asks an LLM for a direct hint.
              └───────────── POPUP (popup/main.ts → app.ts) ──┘  settings, status, what was sent
 ```
 
-| Piece          | Runs                            | Lives for                                       | Entry file                          |
-| -------------- | ------------------------------- | ----------------------------------------------- | ----------------------------------- |
-| Content script | Inside each LeetCode tab        | Until the tab closes or reloads                 | `extension/src/content/index.ts`    |
-| Background     | Chrome's extension process      | Seconds at a time; Chrome restarts it on demand | `extension/src/background/index.ts` |
-| Popup          | When you click the toolbar icon | Until it closes                                 | `extension/src/popup/main.ts`       |
-| Proxy          | Cloudflare edge                 | Per request                                     | `proxy/src/index.ts`                |
+| Piece          | Runs                             | Lives for                                       | Entry file                          |
+| -------------- | -------------------------------- | ----------------------------------------------- | ----------------------------------- |
+| Content script | Inside each LeetCode tab         | Until the tab closes or reloads                 | `extension/src/content/index.ts`    |
+| Background     | Chrome's extension process       | Seconds at a time; Chrome restarts it on demand | `extension/src/background/index.ts` |
+| Popup          | When you click the toolbar icon  | Until it closes                                 | `extension/src/popup/main.ts`       |
+| Side panel     | Same page, if chosen in settings | Until you close it; follows the active tab      | `extension/src/popup/side.html`     |
+| Proxy          | Cloudflare edge                  | Per request                                     | `proxy/src/index.ts`                |
 
 They never call each other's functions. They only exchange **messages**, and every
 message is checked against a zod schema in `extension/src/shared/messages.ts`.
@@ -59,7 +60,10 @@ proxy/src/     The Worker: request validation, caller check, limits, prompt, rou
    On YouTube, `content/video.ts` instead remembers which part you keep rewinding and
    buffers on-screen captions in memory.
 4. Every second, signals go into `core/detector.ts`, which scores them against the
-   time budget for that difficulty (`core/leetcode.ts`).
+   time budget for that difficulty (`core/leetcode.ts`). If the user chose a **wait**
+   (`prefs.waitMinutes`, popup only), `content/index.ts` passes it to `detector.setWait()` and
+   uses it as the budget everywhere: the detector is quiet before it unless the code is going
+   the wrong way (or is off track), and treats reaching it as enough. `null` = Automatic.
 5. When `detector.shouldPrompt()` is true, `content/index.ts` calls `suggest()`, which only asks:
    - site opted in, or the code itself shows the problem → `widget.ask()`: "Stuck? Want a hint?"
      It takes no focus, so typing can't answer it.
@@ -179,6 +183,36 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
   replies all go through zod.
 - **Never render page or model text as HTML.** Use `el()` from `ui/dom.ts`, which only
   sets `textContent`.
+- **A page can't change the wait or the display.** `setWaitMinutes` and `setDisplay` are
+  popup-only in `ALLOWED_SENDERS`, and `waitMinutes` is a whole number from 1 to 120 or null.
+- **Side panel = same page, different frame.** `prefs.display` is `'popup'` or `'side'`.
+  `background/index.ts` `applyDisplay()` (on start-up, install and any change to `prefs`)
+  either clears the action popup and makes the icon open the side panel, or restores both. The
+  `sidePanel` permission gives no access to any site. `popup/side.html` is the popup page with
+  `<body class="side">`; `main.ts` then passes `layout: 'side'`, so the panel doesn't close
+  itself after asking and re-reads the active tab every second.
+- **The side panel's hint runs through the page too.** "Get a hint" in the panel sends the tab a
+  `hintTurn` (level, and the earlier hints); the content script refuses unless Clippy is on and the
+  site is turned on, re-reads the page, makes the same `hintRequest` as the hint card, lights up
+  the line it points at, and hands the hint back. `hintFeedback` carries "Got it" / "Not helpful".
+  Cards that Clippy raises by itself (the "Want a hint?" nudge) still appear on the page, because
+  Chrome only lets an extension open its side panel from a click.
+- **The side panel's chat still runs through the page.** The panel sends the tab a `chatTurn`
+  message (the conversation so far); the content script re-reads the code, refuses unless Clippy
+  is on and the site is turned on, and sends the same `chatRequest` as the chat card. So the
+  background still sees a request from a page, with the opt-in and cooldown checks unchanged.
+  The history lives in the panel's memory and is dropped when the tab changes. If the site is
+  not turned on yet, the panel falls back to the page's one-time consent card.
+- **The whole file is read, not a picture.** Clippy never takes a screenshot. The code is text:
+  `core/extract.ts` reads it from the editor, and Monaco only draws the lines in view, so
+  `content/page-code.iife.ts` (the one script that runs in the page's own world, LeetCode only) hands
+  over the editor's full model when asked, via a DOM event and an attribute. If it is missing,
+  Clippy falls back to the visible lines and marks the rest with "…". Either way the text is
+  redacted, numbered and capped before it can leave the browser.
+- **The side panel can't always read the tab's address**, so `TabState.href` (origin and path,
+  no query) tells it which site it is on.
+- **The page card can be dragged** by its header (`content/widget.ts`, `makeDraggable`). Its spot
+  is kept in memory only, and is clamped to the window.
 - **A page can't turn on code mode.** `allowCode` is not in `HintRequestSchema`, so a
   `hintRequest` that carries one is refused; only the popup can send `setAllowCode`.
 - **A page can't turn on code mode for chat either.** `ChatRequestSchema` has no `allowCode`

@@ -21,7 +21,11 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
 1. **Local detection only.** A content script watches failed runs, undo bursts and
    active time on the problem, and scores them against a budget for the problem's
    difficulty (Easy / Medium / Hard; see [docs/leetcode-budgets.md](docs/leetcode-budgets.md)).
-   Nothing leaves your machine at this stage.
+   Clippy reads your code as text, the whole file and not only the lines on screen, never a
+   screenshot. Nothing leaves your machine at this stage. If you'd rather pick the pace yourself, set
+   _Settings → Wait before offering help_ (5, 10, 15, 20 or 30 minutes); Automatic keeps the
+   difficulty-based budget. Clearly wrong code or repeated failed runs can still bring Clippy
+   up sooner.
 2. **One opt-in per site.** The first time you're stuck on a site, Clippy shows what it
    would send (with the exact text one click away) and asks you to turn hints on there.
    The opt-in is stored in the background, and requests from sites without it are refused.
@@ -41,12 +45,20 @@ Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
    hints. The Walkthrough (level 3) then also includes the corrected code (or a complete
    solution if you have none) in a code block with a **Copy** button. It skips the learning
    step, so it is your call. Only the popup can change it; a page can't.
-8. **Chat with Clippy (LeetCode only).** Prefer to ask? Press **Chat with Clippy** on the hint
+8. **Popup or side panel.** _Settings → Open Clippy as_ lets you keep Clippy in a side panel
+   that stays open (and follows you as you switch tabs) instead of a popup that closes. It takes
+   effect the next time you click the toolbar icon. Only the popup can change it; a page can't.
+   In the side panel, **Get a hint** and **Chat with Clippy** open right there in the panel (no card
+   on the page; the nudge Clippy raises by itself is still a small card on the page),
+   and the cards that do appear on the page can be dragged by their header so they never block
+   the editor.
+9. **Chat with Clippy (LeetCode only).** Prefer to ask? Press **Chat with Clippy** on the hint
    card, or in the popup next to _Ask Clippy for a hint_. Ask things like "what is wrong with
    my loop?" and Clippy answers about your code as it is _right now_ (it re-reads your editor
    and latest failing test with every message), may ask a question back, and refers to lines.
-   It won't give you the full solution unless code mode is on, and then only when you ask for
-   it. The conversation lives in the page's memory and is dropped when you close the card.
+   It never writes real code unless code mode is on, and then only when you ask for it. With
+   code mode off it teaches with hints, questions and worked examples; only after you have sent 5
+   messages and are still stuck may it describe the approach as pseudocode (plain steps, never code). The conversation lives in the page's memory and is dropped when you close the card.
 
 ## Languages
 
@@ -121,11 +133,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and 
 
 ## Permissions justification
 
-| Permission  | Why                                                                   |
-| ----------- | --------------------------------------------------------------------- |
-| `activeTab` | Read signals and visible text from the current tab only, after opt-in |
-| `storage`   | On/off state, snooze timestamps, per-site suppression — all local     |
-| `scripting` | Inject the context extractor on sites the user opted in to            |
+| Permission  | Why                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `activeTab` | Read signals and visible text from the current tab only, after opt-in                       |
+| `storage`   | On/off state, snooze timestamps, per-site suppression — all local                           |
+| `scripting` | Inject the context extractor on sites the user opted in to                                  |
+| `sidePanel` | Lets the user choose a persistent side panel instead of the popup; it grants no site access |
 
 | Content-script matches | `leetcode.com/problems/*`, `youtube.com/watch*` (and `localhost` for development) — detection must run before any click, which `activeTab` can't do |
 
