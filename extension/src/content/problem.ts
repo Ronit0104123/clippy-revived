@@ -47,7 +47,8 @@ export async function createProblemTracker(slug: string) {
 
   const save = () => {
     lastSave = Date.now();
-    void chrome.storage.local.set({ [key]: p });
+    // Fails only when the extension was just reloaded; the next copy saves instead.
+    chrome.storage?.local.set({ [key]: p }).catch(() => {});
   };
 
   return {

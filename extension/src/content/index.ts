@@ -29,6 +29,15 @@ import { createWidget, WIDGET_CSS } from './widget';
 
 const TICK_MS = 1000;
 
+/** False once the extension is reloaded or updated: this copy can no longer reach it. */
+const connected = () => {
+  try {
+    return Boolean(chrome.runtime?.id);
+  } catch {
+    return false;
+  }
+};
+
 const SENDS: Partial<Record<PageType, string[]>> = {
   coding: [
     'The problem statement',
@@ -258,7 +267,15 @@ async function main() {
   });
 
   let busy = false;
-  setInterval(() => {
+  const timer = setInterval(() => {
+    // After a reload the new copy takes over. This old one removes itself and stops quietly.
+    if (!connected()) {
+      clearInterval(timer);
+      collectors?.stop();
+      spotlight.hide();
+      host.remove();
+      return;
+    }
     if (busy) return; // a setup() is still loading progress
     const now = Date.now();
     ticks++;
