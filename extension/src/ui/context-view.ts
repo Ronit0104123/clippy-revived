@@ -22,6 +22,8 @@ export type ContextInput = {
   runResult?: string | undefined;
   /** Code mode was on for this request: the reply could include full code. */
   allowCode?: boolean | undefined;
+  /** A chat request: the conversation that was sent along with the page and code. */
+  chat?: Array<{ role: string; text: string }> | undefined;
 };
 
 export function splitContext(text: string): ContextParts {
@@ -68,9 +70,27 @@ export function contextView(input: ContextInput, opts: { testId?: string } = {})
     input.allowCode
       ? el('p', {
           class: 'ctx-note',
-          text: 'Code mode was on: a level 3 reply can include full code.',
+          text: input.chat
+            ? 'Code mode was on: a reply can include full code.'
+            : 'Code mode was on: a level 3 reply can include full code.',
           attrs: { 'data-testid': 'code-mode-note' },
         })
+      : null,
+    input.chat?.length
+      ? section(
+          'Your chat messages',
+          el(
+            'div',
+            { class: 'ctx-body', attrs: { tabindex: '0', 'aria-label': 'Chat messages' } },
+            input.chat.map((m) =>
+              el('p', { class: 'ctx-turn' }, [
+                el('b', { text: m.role === 'user' ? 'You: ' : 'Clippy: ' }),
+                document.createTextNode(m.text),
+              ]),
+            ),
+          ),
+          `${input.chat.length} message${input.chat.length === 1 ? '' : 's'}`,
+        )
       : null,
     section('From the page', pageBody, count((title ?? '') + page)),
     input.runResult

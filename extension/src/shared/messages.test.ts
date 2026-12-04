@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ChatRequestSchema,
+  ChatResponseSchema,
   HintRequestSchema,
   MAX_RESPONSE_CODE_CHARS,
   HintResponseSchema,
+  MAX_CHAT_REPLY_CHARS,
+  MAX_CHAT_TEXT_CHARS,
+  MAX_CHAT_TURNS,
   MAX_CODE_CHARS,
   MAX_CONTEXT_CHARS,
   MAX_RUN_RESULT_CHARS,
@@ -149,5 +154,95 @@ describe('HintResponseSchema', () => {
     ['extra key', { hint, steps: ['a', 'b'], script: 'x' }],
   ])('rejects %s', (_l, r) => {
     expect(HintResponseSchema.safeParse(r).success).toBe(false);
+  });
+});
+
+describe('ChatRequestSchema', () => {
+  const base = { host: validHint.host, contextText: validHint.contextText };
+  const chat = {
+    ...base,
+    pageType: 'coding',
+    messages: [{ role: 'user', text: 'what is wrong?' }],
+  };
+  const turns = (n: number, last = 'user') =>
+    Array.from({ length: n }, (_, i) => ({
+      role: i === n - 1 ? last : i % 2 === 0 ? 'user' : 'assistant',
+      text: `m${i}`,
+    }));
+  const ok = (v: unknown) => ChatRequestSchema.safeParse(v).success;
+
+  it('accepts the same context as a hint plus the messages', () => {
+    expect(ok(chat)).toBe(true);
+    expect(
+      ok({
+        ...chat,
+        code: 'a'.repeat(MAX_CODE_CHARS),
+        language: 'c++',
+        runResult: 'b'.repeat(MAX_RUN_RESULT_CHARS),
+        problem: { difficulty: 'easy', minutes: 4, failedRuns: 1, practiceMode: 'practice' },
+      }),
+    ).toBe(true);
+    expect(MessageSchema.safeParse({ type: 'chatRequest', payload: chat }).success).toBe(true);
+  });
+
+  it('allows up to the turn limit and not one more', () => {
+    expect(MAX_CHAT_TURNS).toBe(10);
+    expect(ok({ ...chat, messages: turns(MAX_CHAT_TURNS) })).toBe(true);
+    expect(ok({ ...chat, messages: turns(MAX_CHAT_TURNS + 1) })).toBe(false);
+  });
+
+  it.each([
+    ['no messages', { messages: [] }],
+    [
+      'a message over the length cap',
+      { messages: [{ role: 'user', text: 'a'.repeat(MAX_CHAT_TEXT_CHARS + 1) }] },
+    ],
+    ['an empty message', { messages: [{ role: 'user', text: '' }] }],
+    ['a system role', { messages: [{ role: 'system', text: 'x' }] }],
+    ['a model role', { messages: [{ role: 'model', text: 'x' }] }],
+    ['an extra key on a message', { messages: [{ role: 'user', text: 'x', html: '<b>' }] }],
+    ['an assistant message last', { messages: turns(2, 'assistant') }],
+    ['allowCode (the page cannot ask for it)', { allowCode: true }],
+    ['allowCode false too', { allowCode: false }],
+    ['a level', { level: 1 }],
+    ['previous hints', { previous: ['x'] }],
+    ['a video page', { pageType: 'video' }],
+    ['a missing page type', { pageType: undefined }],
+    ['a url', { url: 'https://leetcode.com/problems/two-sum' }],
+    ['consent', { consent: true }],
+    ['page text too long', { contextText: 'a'.repeat(MAX_CONTEXT_CHARS + 1) }],
+    ['code too long', { code: 'a'.repeat(MAX_CODE_CHARS + 1) }],
+  ])('rejects %s', (_label, extra) => {
+    expect(ok({ ...chat, ...extra })).toBe(false);
+    expect(
+      MessageSchema.safeParse({ type: 'chatRequest', payload: { ...chat, ...extra } }).success,
+    ).toBe(false);
+  });
+
+  it('keeps its limits in step with the proxy', () => {
+    expect(MAX_CHAT_TEXT_CHARS).toBe(1000);
+    expect(MAX_CHAT_REPLY_CHARS).toBe(2000);
+  });
+});
+
+describe('ChatResponseSchema', () => {
+  it('needs a reply, allows code, and is strict', () => {
+    expect(ChatResponseSchema.safeParse({ reply: 'Look at line 3.' }).success).toBe(true);
+    expect(ChatResponseSchema.safeParse({ reply: 'Here.', code: 'x = 1' }).success).toBe(true);
+    for (const bad of [
+      {},
+      { reply: '' },
+      { reply: 'a'.repeat(MAX_CHAT_REPLY_CHARS + 1) },
+      { reply: 'x', code: '' },
+      { reply: 'x', code: 4 },
+      { reply: 'x', html: '<img onerror=alert(1)>' },
+    ])
+      expect(ChatResponseSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it('openChat is a tab message with no fields', async () => {
+    const { TabMessageSchema } = await import('./messages');
+    expect(TabMessageSchema.safeParse({ type: 'openChat' }).success).toBe(true);
+    expect(TabMessageSchema.safeParse({ type: 'openChat', extra: 1 }).success).toBe(false);
   });
 });

@@ -10,6 +10,7 @@ import {
 } from '../core/prefs';
 import {
   ALLOWED_SENDERS,
+  type ChatResponse,
   type HintError,
   type HintResponse,
   type LastSent,
@@ -21,6 +22,8 @@ import {
 // injected so the trust-boundary logic is unit-testable.
 
 export const HINT_COOLDOWN_MS = 4_000;
+/** Chat has its own, shorter cooldown so a conversation never collides with the hint one. */
+export const CHAT_COOLDOWN_MS = 1_000;
 
 export type SenderInfo = {
   /** true only when sender.id === chrome.runtime.id */
@@ -33,6 +36,7 @@ export type SenderInfo = {
 };
 
 export type HintOutcome = { ok: true; hint: HintResponse } | { ok: false; error: HintError };
+export type ChatOutcome = { ok: true; chat: ChatResponse } | { ok: false; error: HintError };
 
 export type RouterDeps = {
   getPrefs: () => Promise<Prefs>;
@@ -43,15 +47,31 @@ export type RouterDeps = {
     setLastSent: (v: LastSent | null) => Promise<void>;
     getLastHintAt: () => Promise<number>;
     setLastHintAt: (t: number) => Promise<void>;
+    getLastChatAt: () => Promise<number>;
+    setLastChatAt: (t: number) => Promise<void>;
   };
   proxy: {
     /** POSTs exactly `body` to the proxy */
     send: (body: string) => Promise<HintOutcome>;
+    /** POSTs exactly `body` to the proxy's /chat */
+    chat: (body: string) => Promise<ChatOutcome>;
     check: () => Promise<{ url: string; reachable: boolean; configured: boolean }>;
   };
 };
 
 const fail = (error: string): Result => ({ ok: false, error });
+
+/**
+ * The checks a request that reaches the model must pass: it comes from the tab it names, the
+ * extension is not paused, and the site was opted in. The opt-in lives in our storage, not in
+ * the message, so a page can't fake it.
+ */
+function gate(prefs: Prefs, host: string | undefined, claimed: string, now: number): string | null {
+  if (!host || claimed !== host) return 'host mismatch';
+  if (blockedReason(statusFor(prefs, host, now), now)) return 'not allowed';
+  if (!prefs.autoHosts.includes(host)) return 'no_consent';
+  return null;
+}
 
 export async function handleMessage(
   raw: unknown,
@@ -118,10 +138,8 @@ export async function handleMessage(
 
     case 'hintRequest': {
       const p = msg.payload;
-      if (!host || p.host !== host) return fail('host mismatch');
-      if (blockedReason(statusFor(prefs, host, now), now)) return fail('not allowed');
-      // The opt-in lives in our storage, not in the message: a page can't fake it.
-      if (!prefs.autoHosts.includes(host)) return fail('no_consent');
+      const refused = gate(prefs, host, p.host, now);
+      if (refused || !host) return fail(refused ?? 'host mismatch');
       if (now - (await deps.session.getLastHintAt()) < HINT_COOLDOWN_MS) return fail('cooldown');
       await deps.session.setLastHintAt(now);
 
@@ -142,6 +160,34 @@ export async function handleMessage(
       await deps.session.setLastSent({ at: now, host, pageType: p.pageType, level: p.level, body });
       const out = await deps.proxy.send(body);
       return out.ok ? { ok: true, hint: out.hint } : fail(out.error);
+    }
+
+    case 'chatRequest': {
+      const p = msg.payload;
+      // Same gates as a hint: right tab and host, not paused, and the site must be opted in.
+      const refused = gate(prefs, host, p.host, now);
+      if (refused || !host) return fail(refused ?? 'host mismatch');
+      if (now - (await deps.session.getLastChatAt()) < CHAT_COOLDOWN_MS) return fail('cooldown');
+      await deps.session.setLastChatAt(now);
+
+      // As for hints: the host is not forwarded, and allowCode comes from our own storage.
+      // (ChatRequestSchema has no allowCode field, so a page that sends one is refused above.)
+      const body = JSON.stringify({
+        contextText: p.contextText,
+        ...(p.code ? { code: p.code } : {}),
+        ...(p.code && p.language ? { language: p.language } : {}),
+        ...(p.runResult ? { runResult: p.runResult } : {}),
+        ...(p.problem ? { problem: p.problem } : {}),
+        messages: p.messages,
+        allowCode: prefs.allowCode,
+      });
+      await deps.session.setLastSent({ at: now, host, pageType: p.pageType, kind: 'chat', body });
+      const out = await deps.proxy.chat(body);
+      if (!out.ok) return fail(out.error);
+      // The proxy already drops `code` unless allowCode was on; drop it here too, so a reply can
+      // only carry code while the user's own setting says so.
+      const { code, ...plain } = out.chat;
+      return { ok: true, chat: prefs.allowCode && code ? { ...plain, code } : plain };
     }
   }
 }

@@ -25,6 +25,10 @@ export type StruggleScore = z.infer<typeof StruggleScoreSchema>;
 
 /** Longest code block a reply may carry. Keep equal to proxy/src/schema.ts. */
 export const MAX_RESPONSE_CODE_CHARS = 4000;
+/** Chat limits. Keep equal to proxy/src/schema.ts. */
+export const MAX_CHAT_TURNS = 10;
+export const MAX_CHAT_TEXT_CHARS = 1000;
+export const MAX_CHAT_REPLY_CHARS = 2000;
 
 export const HintResponseSchema = z.strictObject({
   hint: z.string().min(1).max(600),
@@ -77,6 +81,35 @@ export const HintRequestSchema = z.strictObject({
 });
 export type HintRequest = z.infer<typeof HintRequestSchema>;
 
+export const ChatTurnSchema = z.strictObject({
+  role: z.enum(['user', 'assistant']),
+  text: z.string().min(1).max(MAX_CHAT_TEXT_CHARS),
+});
+export type ChatTurn = z.infer<typeof ChatTurnSchema>;
+
+/**
+ * A chat message from the content script. The same context as a hint (reused, not copied), plus
+ * the conversation. Chat is for coding problems, so pageType can only be "coding". There is no
+ * allowCode here either: the background adds it from stored settings.
+ */
+export const ChatRequestSchema = HintRequestSchema.omit({ level: true, previous: true })
+  .extend({
+    pageType: z.literal('coding'),
+    messages: z.array(ChatTurnSchema).min(1).max(MAX_CHAT_TURNS),
+  })
+  .refine((r) => r.messages[r.messages.length - 1]?.role === 'user', {
+    message: 'the last message must be from the user',
+    path: ['messages'],
+  });
+export type ChatRequest = z.infer<typeof ChatRequestSchema>;
+
+export const ChatResponseSchema = z.strictObject({
+  reply: z.string().min(1).max(MAX_CHAT_REPLY_CHARS),
+  /** Corrected or complete code. Only ever present when the user turned on code mode. */
+  code: z.string().min(1).max(MAX_RESPONSE_CODE_CHARS).optional(),
+});
+export type ChatResponse = z.infer<typeof ChatResponseSchema>;
+
 /** Why a hint could not be fetched — each has its own UI state. */
 export const HintErrorSchema = z.enum([
   'not_configured',
@@ -95,8 +128,10 @@ export const LastSentSchema = z.strictObject({
   at: z.number(),
   host,
   pageType: PageTypeSchema,
-  level: HintLevelSchema,
-  body: z.string().max(40_000),
+  /** 'hint' unless absent. A chat message has no level. */
+  kind: z.enum(['hint', 'chat']).optional(),
+  level: HintLevelSchema.optional(),
+  body: z.string().max(64_000),
 });
 export type LastSent = z.infer<typeof LastSentSchema>;
 
@@ -137,6 +172,7 @@ export const MessageSchema = z.discriminatedUnion('type', [
   // content → background
   z.strictObject({ type: z.literal('struggleDetected'), score: StruggleScoreSchema }),
   z.strictObject({ type: z.literal('hintRequest'), payload: HintRequestSchema }),
+  z.strictObject({ type: z.literal('chatRequest'), payload: ChatRequestSchema }),
   z.strictObject({
     type: z.literal('feedback'),
     action: FeedbackActionSchema,
@@ -179,6 +215,7 @@ export const ResultSchema = z.discriminatedUnion('ok', [
     ok: z.literal(true),
     status: StatusSchema.optional(),
     hint: HintResponseSchema.optional(),
+    chat: ChatResponseSchema.optional(),
     lastSent: LastSentSchema.nullable().optional(),
     proxy: z
       .strictObject({ url: z.string(), reachable: z.boolean(), configured: z.boolean() })
@@ -208,6 +245,7 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
 
   struggleDetected: ['content'],
   hintRequest: ['content'],
+  chatRequest: ['content'],
   feedback: ['content'],
 };
 
@@ -217,6 +255,8 @@ export const TabMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('getTabState') }),
   // "Ask Clippy" in the popup: a hint now, without waiting for the detector.
   z.strictObject({ type: z.literal('askNow') }),
+  // "Chat with Clippy" in the popup: opens the chat card on a coding page.
+  z.strictObject({ type: z.literal('openChat') }),
 ]);
 
 /** Reply to askNow. A hint still needs the site's opt-in, and off/snooze/suppression still win. */
@@ -228,6 +268,9 @@ export const AskNowResultSchema = z.discriminatedUnion('ok', [
   }),
 ]);
 export type AskNowResult = z.infer<typeof AskNowResultSchema>;
+/** openChat answers the same way askNow does. */
+export const OpenChatResultSchema = AskNowResultSchema;
+export type OpenChatResult = AskNowResult;
 
 export const TabStateSchema = z.strictObject({
   pageType: PageTypeSchema,

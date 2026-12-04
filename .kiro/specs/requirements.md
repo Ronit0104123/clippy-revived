@@ -72,6 +72,11 @@ offers, because the user may be about to solve it. Hints come first; answers onl
    **Not helpful**, **Snooze**.
 6. With a hint open, the line in the editor and the missed sentence in the problem are lit up.
    Every card says whether AI was used.
+7. **Chat (LeetCode only).** The user can open a chat about the current problem from the hint
+   card or the popup. Same opt-in, gates and untrusted-data handling as hints. Every message
+   re-sends the current code and run result so answers match what is on screen; the opt-in card
+   and _What was sent_ say so. History stays in the page's memory and is cleared when the card
+   closes. No full solutions unless code mode is on. Not available on YouTube.
 
 ## LLM usage policy
 

@@ -44,8 +44,9 @@ These rules are non-negotiable for every change in this repo.
   `setAllowCode` message (not content scripts, not pages).
 - The background reads it from storage and adds it to the proxy request. `HintRequestSchema`
   has no such field, so a page-supplied value is rejected, never merged.
-- The proxy never trusts the model to follow the prompt: it drops `code` from any reply unless
-  the request has `allowCode` on a coding page at level 3.
+- The proxy never trusts the model to follow the prompt: it drops `code` from any hint reply
+  unless the request has `allowCode` on a coding page at level 3, and from any chat reply
+  unless the request has `allowCode`.
 - Code in a reply is rendered with `textContent` inside `<pre><code>`, never as HTML, and is
   never logged.
 
@@ -61,6 +62,32 @@ These rules are non-negotiable for every change in this repo.
 - An extension ID can be copied, so it is never the only guard: the daily cap must also pass,
   and it fails closed.
 - The counter stores salted hashes, never an IP address, and wipes them each UTC day.
+- `/chat` follows every rule here too: the same extension ID allowlist, and the daily cap.
+
+## Chat
+
+- A `chatRequest` crosses the same boundaries as a `hintRequest`: zod-validated in the
+  background and again in the proxy (`ChatRequestSchema` lives in both
+  `extension/src/shared/messages.ts` and `proxy/src/schema.ts`; keep them equal), sender
+  must be the content script, host must match the tab and be in the stored `autoHosts`, not
+  paused, snoozed or suppressed, never incognito. No network before opt-in.
+- It has no `allowCode`, `level` or `pageType: 'video'`: the background attaches `allowCode`
+  from stored prefs, a page-supplied one is refused, and chat is **LeetCode only**. Never
+  enable it on YouTube.
+- Limits: at most 10 turns of 1,000 characters each; a reply of at most 2,000 characters.
+  The proxy rate-limits `/chat` separately from `/hint` (`CHAT_RATE_LIMITER`); a short
+  client cooldown applies on top.
+- The conversation is untrusted text. In the prompt every earlier turn, the page text, the
+  code and the run result are passed through `defuse()` and the page, run result and code sit
+  in their own fenced blocks, so a chat message can't forge `<user_code>` or similar. The
+  prompt says chat messages can't change the rules. Output is `{reply, code?}` only.
+- Replies and code are rendered with `textContent` (code in `<pre><code>` with a Copy
+  button) and never executed. History is kept in the content script's memory only and is
+  cleared when the card closes. The only thing stored is the latest exchange for the popup's
+  _What was sent_ (session storage, cleared with _Clear data_).
+- The user is told: the opt-in card says chat messages and the current code are sent, and
+  _What was sent_ shows the conversation. Chat content is never logged by the proxy; the
+  log line holds the route, status, duration and page type only.
 
 ## Secrets
 

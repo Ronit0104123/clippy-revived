@@ -1,4 +1,10 @@
-import { AskNowResultSchema, type AskNowResult, TabStateSchema } from '../shared/messages';
+import {
+  AskNowResultSchema,
+  type AskNowResult,
+  type OpenChatResult,
+  OpenChatResultSchema,
+  TabStateSchema,
+} from '../shared/messages';
 import { send } from '../shared/send';
 import { adoptCss } from '../ui/dom';
 import { mountPopup, type PopupApi } from './app';
@@ -28,6 +34,15 @@ const api: PopupApi = {
       return parsed.success ? parsed.data : { ok: false, reason: 'no_page' };
     } catch {
       // No content script in that tab, e.g. it was open before the extension was installed.
+      return { ok: false, reason: 'no_page' };
+    }
+  },
+  async openChat(tabId): Promise<OpenChatResult> {
+    try {
+      const reply: unknown = await chrome.tabs.sendMessage(tabId, { type: 'openChat' });
+      const parsed = OpenChatResultSchema.safeParse(reply);
+      return parsed.success ? parsed.data : { ok: false, reason: 'no_page' };
+    } catch {
       return { ok: false, reason: 'no_page' };
     }
   },

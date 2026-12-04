@@ -1,6 +1,13 @@
 import { type Extracted, extractedChars } from '../core/extract';
 import type { Tip } from '../core/tips';
-import type { FeedbackAction, HintLevel, HintResponse } from '../shared/messages';
+import {
+  type ChatTurn,
+  type FeedbackAction,
+  type HintLevel,
+  type HintResponse,
+  MAX_CHAT_TEXT_CHARS,
+  MAX_CHAT_TURNS,
+} from '../shared/messages';
 import type { Spot } from './spotlight';
 import { contextView } from '../ui/context-view';
 import { el } from '../ui/dom';
@@ -26,6 +33,16 @@ export type HintReq = {
   previous?: string[];
 };
 
+/** One chat message: the conversation, plus the page as it is right now. */
+export type ChatReq = {
+  messages: ChatTurn[];
+  contextText: string;
+  code?: string;
+  language?: string;
+  runResult?: string;
+};
+export type ChatCall = { ok: true; reply: string; code?: string } | { ok: false; error: string };
+
 export type WidgetHandlers = {
   /** The side button was clicked: the user wants help now. */
   onAsk?: () => void;
@@ -38,6 +55,8 @@ export type WidgetHandlers = {
   getPreview: () => Extracted;
   /** Send a request. The widget never talks to the network itself. */
   request: (req: HintReq) => Promise<HintCall>;
+  /** Send one chat message. Like `request`, the widget never talks to the network itself. */
+  chat: (req: ChatReq) => Promise<ChatCall>;
   /** Store the per-site opt-in. Resolves false if it could not be saved. */
   allow: () => Promise<boolean>;
 };
@@ -158,6 +177,30 @@ button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .ladder span { font-size: 11.5px; color: var(--muted); padding-top: 6px; border-top: 2px solid var(--border); }
 .ladder .done { border-color: var(--text); }
 .ladder .on { border-color: var(--text); color: var(--text); font-weight: 500; }
+.msgs { display: grid; gap: 10px; min-height: 120px; align-content: start; }
+.msg { display: grid; gap: 3px; }
+.msg .who { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.msg .bubble {
+  margin: 0; padding: 8px 12px; border-radius: var(--radius); font-size: 13.5px; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--border);
+}
+.msg.user .bubble { background: var(--accent-soft); border-color: transparent; }
+.msg.user { justify-items: end; }
+.msg.user .bubble { max-width: 92%; }
+.msg.thinking .bubble { color: var(--muted); font-style: italic; }
+.chat-empty { margin: 0; font-size: 13px; color: var(--muted); }
+.chat-error {
+  display: grid; gap: 2px; padding: 8px 12px; border-radius: var(--radius);
+  background: var(--danger-soft); color: var(--danger); font-size: 13px;
+}
+.chat-error p { margin: 0; }
+.composer { display: grid; gap: var(--s2); }
+.composer textarea {
+  width: 100%; resize: none; padding: 8px 10px; border-radius: var(--radius);
+  border: 1px solid var(--border-strong); background: var(--bg); color: var(--text);
+  font: 13.5px/1.45 var(--font);
+}
+.composer textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .answer {
   margin: 0; padding: 10px 12px; max-height: 220px; overflow: auto; border-radius: var(--radius);
   border: 1px solid var(--border); background: var(--code-bg); color: var(--text);
@@ -263,6 +306,13 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   let given: string[] = [];
   let current: HintResponse | undefined;
   let lastReq: HintReq | null = null;
+  let hintLevel: HintLevel = 1;
+  // Chat history lives in this closure only: never stored, dropped when the card closes.
+  let chatTurns: ChatTurn[] = [];
+  // Code a reply came with (code mode), kept beside its turn so re-opening the chat still shows it.
+  const chatCode = new WeakMap<ChatTurn, string>();
+  let chatBusy = false;
+  let chatSession = 0;
 
   const announce = (s: string) => (live.textContent = s);
 
@@ -383,6 +433,9 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     asking = false;
     mini.hidden = true;
     syncLauncher();
+    chatTurns = [];
+    chatBusy = false;
+    chatSession++; // an answer still in flight is dropped
   }
 
   const fb =
@@ -585,9 +638,146 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     ]);
   }
 
+  // ---- Chat: a conversation about the current problem ----
+  /** The last turns that fit the request, starting with the user's (a conversation can't open with a reply). */
+  function sendableTurns(): ChatTurn[] {
+    const recent = chatTurns
+      .slice(-MAX_CHAT_TURNS)
+      .map((t) => ({ role: t.role, text: t.text.slice(0, MAX_CHAT_TEXT_CHARS) }));
+    while (recent[0]?.role === 'assistant') recent.shift();
+    return recent;
+  }
+
+  function openChat() {
+    const list = el('div', {
+      class: 'msgs',
+      attrs: { role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation' },
+    });
+    const input = el('textarea', {
+      attrs: {
+        rows: '2',
+        maxlength: String(MAX_CHAT_TEXT_CHARS),
+        placeholder: 'Ask about your code, e.g. "what is wrong with my loop?"',
+        'aria-label': 'Message to Clippy',
+      },
+    });
+    const sendBtn = btn('Send', () => void submit(), 'primary', 'send', true);
+    let scroller: HTMLElement | null = null;
+
+    const message = (turn: ChatTurn, code = chatCode.get(turn)) =>
+      el('div', { class: `msg ${turn.role}` }, [
+        el('p', { class: 'who', text: turn.role === 'user' ? 'You' : 'Clippy' }),
+        el('p', { class: 'bubble', text: turn.text }),
+        code ? codeBlock(code) : null,
+      ]);
+    const toEnd = () => {
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    };
+    // Going back to the hint swaps the card, so wait for the answer that is on its way.
+    const backBtn = current
+      ? btn('Back to hint', () => showHint(current as HintResponse, hintLevel), 'quiet')
+      : null;
+    const setBusy = (on: boolean) => {
+      chatBusy = on;
+      sendBtn.disabled = on;
+      if (backBtn) backBtn.disabled = on;
+    };
+
+    // Re-showing the card (from a minimised hint, say) keeps the conversation so far.
+    if (chatTurns.length) for (const t of chatTurns) list.append(message(t));
+    else
+      list.append(
+        el('p', {
+          class: 'chat-empty',
+          text: 'Ask me anything about this problem. I can see your current code, so I can point at lines.',
+        }),
+      );
+
+    async function submit() {
+      const text = input.value.trim();
+      if (!text || chatBusy) return;
+      const session = chatSession;
+      list.querySelector('.chat-empty, .chat-error')?.remove();
+      const turn: ChatTurn = { role: 'user', text };
+      chatTurns.push(turn);
+      const mine = message(turn);
+      const wait = el('div', { class: 'msg assistant thinking', attrs: { 'aria-busy': 'true' } }, [
+        el('p', { class: 'who', text: 'Clippy' }),
+        el('p', { class: 'bubble', text: 'Looking at your code…' }),
+      ]);
+      list.append(mine, wait);
+      input.value = '';
+      setBusy(true);
+      toEnd();
+
+      // Read the page again for every message, so Clippy always sees the latest code.
+      const ex = h.getPreview();
+      const res = await h.chat({
+        messages: sendableTurns(),
+        contextText: ex.text,
+        ...(ex.code ? { code: ex.code } : {}),
+        ...(ex.code && ex.language ? { language: ex.language } : {}),
+        ...(ex.runResult ? { runResult: ex.runResult } : {}),
+      });
+      if (session !== chatSession) return; // the card was closed meanwhile
+      wait.remove();
+      setBusy(false);
+      if (res.ok) {
+        const answer: ChatTurn = { role: 'assistant', text: res.reply };
+        if (res.code) chatCode.set(answer, res.code);
+        chatTurns.push(answer);
+        list.append(message(answer));
+        announce(`Clippy: ${res.reply}`);
+      } else {
+        // Take the message back so the user can send it again, and say what went wrong.
+        chatTurns.pop();
+        mine.remove();
+        input.value = text;
+        const copy = ERROR_COPY[res.error] ?? FALLBACK_ERROR;
+        list.append(
+          el('div', { class: 'chat-error', attrs: { role: 'alert' } }, [
+            el('p', { text: copy.title }),
+            el('p', { text: copy.body }),
+          ]),
+        );
+      }
+      toEnd();
+      input.focus();
+    }
+
+    input.addEventListener('keydown', (e) => {
+      // Keep the page's own shortcuts (the editor, the site) from seeing what is being typed.
+      e.stopPropagation();
+      if (e.key === 'Escape') return close(); // stopped above, so the card never hears it
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        void submit();
+      }
+    });
+    input.addEventListener('keyup', (e) => e.stopPropagation());
+    input.addEventListener('keypress', (e) => e.stopPropagation());
+
+    const node = frame({
+      title: 'Chat with Clippy',
+      sub: 'About the code on this page',
+      mini: 'Chat',
+      onClose: close,
+      body: [list],
+      footer: el('div', { class: 'composer' }, [
+        input,
+        el('div', { class: 'actions' }, [backBtn, el('span', { class: 'grow' }), sendBtn]),
+      ]),
+    });
+    show(node, 'textarea');
+    scroller = node.querySelector<HTMLElement>('.scroll');
+    toEnd();
+    announce('Chat with Clippy');
+  }
+
   // ---- The hint ----
   function showHint(hint: HintResponse, level: HintLevel, local?: Tip, spot?: Spot) {
     current = hint;
+    hintLevel = level;
     given = [...given, hint.hint].slice(-2);
     // Two things to try are enough for a nudge; later levels are asked for, so show them all.
     const steps = (level === 1 ? hint.steps.slice(0, 2) : hint.steps).map((text) =>
@@ -638,6 +828,7 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
             ].filter(Boolean) as Node[],
           ),
           el('div', { class: 'actions quiet-row' }, [
+            btn('Chat with Clippy', openChat, 'quiet', 'chat'),
             btn('Not helpful', fb('notHelpful'), 'quiet'),
           ]),
         ]),
@@ -692,6 +883,8 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     offer,
     deliver,
     tip,
+    /** Open the chat card (the user asked for it). */
+    openChat,
     close,
     ask,
     /** Showing the question, with no answer yet. */
@@ -714,6 +907,8 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
       const p = t && t.askAtMs > 0 ? Math.min(1, t.spentMs / t.askAtMs).toFixed(3) : '0';
       if (fill.style.getPropertyValue('--p') !== p) fill.style.setProperty('--p', p);
     },
+    /** A hint is being fetched and nothing is on screen yet. */
+    isPending: () => pending,
     /** for tests */
     current: () => current,
   };

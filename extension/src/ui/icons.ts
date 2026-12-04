@@ -30,6 +30,7 @@ const PATHS = {
   ],
   check: ['M5 12.5l4.5 4.5L19 7.5'],
   chevron: ['M9 6l6 6-6 6'],
+  chat: ['M4 5h16v11H10l-5 4v-4H4z'],
   back: ['M15 6l-6 6 6 6'],
   gear: [
     'M4 8h9',

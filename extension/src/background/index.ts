@@ -1,6 +1,6 @@
 import { isSnoozed, parsePrefs, type Prefs } from '../core/prefs';
 import { type LastSent, LastSentSchema } from '../shared/messages';
-import { checkProxy, sendToProxy } from './proxy';
+import { checkProxy, sendChatToProxy, sendToProxy } from './proxy';
 import { handleMessage, type RouterDeps, type SenderInfo } from './router';
 
 const PREFS_KEY = 'prefs';
@@ -32,6 +32,13 @@ const session: RouterDeps['session'] = {
   async setLastHintAt(t: number) {
     await chrome.storage.session.set({ lastHintAt: t });
   },
+  async getLastChatAt() {
+    const v = (await chrome.storage.session.get('lastChatAt')).lastChatAt;
+    return typeof v === 'number' ? v : 0;
+  },
+  async setLastChatAt(t: number) {
+    await chrome.storage.session.set({ lastChatAt: t });
+  },
 };
 
 const deps: RouterDeps = {
@@ -39,7 +46,11 @@ const deps: RouterDeps = {
   savePrefs,
   now: Date.now,
   session,
-  proxy: { send: (body) => sendToProxy(body), check: () => checkProxy() },
+  proxy: {
+    send: (body) => sendToProxy(body),
+    chat: (body) => sendChatToProxy(body),
+    check: () => checkProxy(),
+  },
 };
 
 async function renderBadge(): Promise<void> {

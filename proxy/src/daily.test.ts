@@ -27,7 +27,7 @@ const post = (o: { origin?: string | null; url?: string; body?: unknown; ip?: st
 const setup = (over: Partial<Deps> = {}) => {
   const llm = vi.fn(async () => hint);
   const h = createHandler({
-    provider: { hint: llm },
+    provider: { hint: llm, chat: async () => ({ reply: 'ok' }) },
     now: () => 0,
     limiter: () => true,
     daily: () => true,

@@ -2,6 +2,7 @@ import { blockedReason } from '../core/prefs';
 import { CUSTOM_MINUTES, type PracticeStyle } from '../core/leetcode';
 import type {
   AskNowResult,
+  OpenChatResult,
   LastSent,
   Message,
   Result,
@@ -24,6 +25,8 @@ export type PopupApi = {
   activeTab: () => Promise<{ id?: number; url?: string }>;
   tabState: (tabId: number) => Promise<TabState | null>;
   askNow: (tabId: number) => Promise<AskNowResult>;
+  /** Open the chat card in that tab (coding pages only). */
+  openChat: (tabId: number) => Promise<OpenChatResult>;
   reloadTab: (tabId: number) => Promise<void>;
   /** Add Clippy to a tab that has none yet. False if Chrome refused. */
   startTab: (tabId: number) => Promise<boolean>;
@@ -147,6 +150,18 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   }
 
   // ---------- ask on demand ----------
+  async function openChat() {
+    if (tabId === undefined || asking) return;
+    asking = true;
+    askNote = null;
+    render();
+    const r = await api.openChat(tabId);
+    asking = false;
+    askNote = r.ok ? null : ASK_NOTE[r.reason];
+    render();
+    if (r.ok) window.close(); // the chat is on the page, so get out of the way
+  }
+
   async function askClippy() {
     if (tabId === undefined || asking) return;
     asking = true;
@@ -326,6 +341,12 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       : { title: "I'm here if you get stuck", action: ask };
   }
 
+  function chatButton() {
+    const b = btn('Chat with Clippy', () => void openChat(), 'btn wide', 'chat');
+    b.disabled = asking;
+    return b;
+  }
+
   function home(s: Status) {
     const reason = blockedReason(s, api.now());
     const site = host?.replace(/^www\./, '') ?? 'this site';
@@ -336,6 +357,8 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         el('p', { class: 'big', text: h.title, attrs: { 'data-testid': 'tab-status' } }),
         h.sub ? el('p', { class: 'hint', text: h.sub }) : null,
         h.action ?? null,
+        // Chat is for coding problems only, and only where Clippy can run.
+        !reason && tab?.pageType === 'coding' && !tab.problem?.solved ? chatButton() : null,
         askNote ? el('p', { class: 'hint', text: askNote, attrs: { role: 'status' } }) : null,
       ]),
       !reason && tab?.problem ? problemCard(tab.problem) : null,
@@ -445,12 +468,20 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       language: str('language'),
       runResult: str('runResult'),
       allowCode: parsed.allowCode === true,
+      chat: Array.isArray(parsed.messages)
+        ? (parsed.messages as unknown[]).flatMap((m) => {
+            const t = m as { role?: unknown; text?: unknown };
+            return typeof t.role === 'string' && typeof t.text === 'string'
+              ? [{ role: t.role, text: t.text }]
+              : [];
+          })
+        : undefined,
     };
     return panel('sent', [
       el('div', { class: 'status' }, [
         el('p', {
           class: 'hint',
-          text: `${time(v.at)} · ${v.host} · ${PAGE_LABEL[v.pageType]} · ${LEVEL_LABEL[v.level]}`,
+          text: `${time(v.at)} · ${v.host} · ${PAGE_LABEL[v.pageType]} · ${v.kind === 'chat' ? 'Chat' : LEVEL_LABEL[v.level ?? 1]}`,
         }),
       ]),
       contextView(shown, { testId: 'sent-text' }),
@@ -658,7 +689,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         el('p', {
           class: 'hint',
           text: s.allowCode
-            ? 'Level 3 hints include the full code; levels 1 and 2 stay hints. Your code is still redacted before it is sent.'
+            ? 'Level 3 hints and chat replies you ask for include the full code; levels 1 and 2 stay hints. Your code is still redacted before it is sent.'
             : 'Skips the learning step. When off, hints never include the solution.',
         }),
       ]),

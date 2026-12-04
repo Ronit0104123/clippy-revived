@@ -1,16 +1,22 @@
 import {
+  ChatResponseSchema,
   codeAllowedInReply,
   HintResponseSchema,
+  MAX_CHAT_REPLY_CHARS,
   MAX_RESPONSE_CODE_CHARS,
+  type ChatRequest,
+  type ChatResponse,
   type HintResponse,
   type ProxyRequest,
 } from './schema';
-import { buildMessages } from './prompt';
+import { buildChatMessages, buildMessages } from './prompt';
 
 // The one place that knows about the LLM vendor. Swap provider = new class here.
 
 export interface LLMProvider {
   hint(req: ProxyRequest): Promise<HintResponse>;
+  /** A conversation turn about the current problem (see buildChatMessages). */
+  chat(req: ChatRequest): Promise<ChatResponse>;
 }
 
 export class ProviderError extends Error {
@@ -48,6 +54,21 @@ export function geminiSchema(codeMode: boolean) {
         properties: { ...RESPONSE_SCHEMA.properties, code: { type: 'STRING' } },
       }
     : RESPONSE_SCHEMA;
+}
+
+const CHAT_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  required: ['reply'],
+  properties: { reply: { type: 'STRING' } },
+};
+
+export function geminiChatSchema(codeMode: boolean) {
+  return codeMode
+    ? {
+        ...CHAT_RESPONSE_SCHEMA,
+        properties: { ...CHAT_RESPONSE_SCHEMA.properties, code: { type: 'STRING' } },
+      }
+    : CHAT_RESPONSE_SCHEMA;
 }
 
 type GeminiResponse = {
@@ -93,6 +114,36 @@ export function normalise(raw: unknown, allowCode = false): HintResponse {
   return parsed.data;
 }
 
+/** Same for a chat reply: trim, keep `code` only when allowed, then validate strictly. */
+export function normaliseChat(raw: unknown, allowCode = false): ChatResponse {
+  const obj = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const code = allowCode ? cleanCode(obj.code) : undefined;
+  const parsed = ChatResponseSchema.safeParse({
+    reply: typeof obj.reply === 'string' ? obj.reply.trim().slice(0, MAX_CHAT_REPLY_CHARS) : '',
+    ...(code ? { code } : {}),
+  });
+  if (!parsed.success) throw new ProviderError('model returned an unusable shape', 502);
+  return parsed.data;
+}
+
+/** The error a failed upstream call becomes. Never carries request or response content. */
+function upstreamFailure(e: unknown): ProviderError {
+  const timedOut = (e as Error)?.name === 'TimeoutError';
+  console.error(`upstream ${timedOut ? 'timeout' : 'network error'}`);
+  return new ProviderError(
+    timedOut ? 'upstream timeout' : 'upstream unreachable',
+    timedOut ? 504 : 502,
+  );
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ProviderError('model returned invalid JSON', 502);
+  }
+}
+
 export class GeminiProvider implements LLMProvider {
   constructor(
     private readonly apiKey: string,
@@ -101,8 +152,12 @@ export class GeminiProvider implements LLMProvider {
     private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
-  async hint(req: ProxyRequest): Promise<HintResponse> {
-    const [system, user] = buildMessages(req);
+  /** One generateContent call. Returns the model's JSON text. Shared by hint and chat. */
+  private async generate(
+    system: string,
+    contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>,
+    config: { maxOutputTokens: number; responseSchema: object },
+  ): Promise<string> {
     let res: Response;
     try {
       res = await this.fetchFn(`${GEMINI_BASE}/${encodeURIComponent(this.model)}:generateContent`, {
@@ -110,25 +165,20 @@ export class GeminiProvider implements LLMProvider {
         // The key travels in a header: URLs and query strings end up in logs.
         headers: { 'x-goog-api-key': this.apiKey, 'content-type': 'application/json' },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system?.content ?? '' }] },
-          contents: [{ role: 'user', parts: [{ text: user?.content ?? '' }] }],
+          systemInstruction: { parts: [{ text: system }] },
+          contents,
           generationConfig: {
             temperature: 0.4,
             // Headroom: a thinking model's reasoning tokens count against this limit too.
-            maxOutputTokens: codeAllowedInReply(req) ? 4096 : 2048,
+            maxOutputTokens: config.maxOutputTokens,
             responseMimeType: 'application/json',
-            responseSchema: geminiSchema(codeAllowedInReply(req)),
+            responseSchema: config.responseSchema,
           },
         }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
     } catch (e) {
-      const timedOut = (e as Error)?.name === 'TimeoutError';
-      console.error(`upstream ${timedOut ? 'timeout' : 'network error'}`);
-      throw new ProviderError(
-        timedOut ? 'upstream timeout' : 'upstream unreachable',
-        timedOut ? 504 : 502,
-      );
+      throw upstreamFailure(e);
     }
     if (res.status === 429) throw new ProviderError('upstream rate limited', 429);
     if (!res.ok) {
@@ -147,17 +197,37 @@ export class GeminiProvider implements LLMProvider {
       .map((p) => p.text ?? '')
       .join('');
     if (!text) throw new ProviderError('empty model response', 502);
-    try {
-      return normalise(JSON.parse(text), codeAllowedInReply(req));
-    } catch (e) {
-      if (e instanceof ProviderError) throw e;
-      throw new ProviderError('model returned invalid JSON', 502);
-    }
+    return text;
+  }
+
+  async hint(req: ProxyRequest): Promise<HintResponse> {
+    const [system, user] = buildMessages(req);
+    const codeMode = codeAllowedInReply(req);
+    const text = await this.generate(
+      system?.content ?? '',
+      [{ role: 'user', parts: [{ text: user?.content ?? '' }] }],
+      { maxOutputTokens: codeMode ? 4096 : 2048, responseSchema: geminiSchema(codeMode) },
+    );
+    return normalise(parseJson(text), codeMode);
+  }
+
+  async chat(req: ChatRequest): Promise<ChatResponse> {
+    const { system, turns } = buildChatMessages(req);
+    const codeMode = req.allowCode === true;
+    const text = await this.generate(
+      system,
+      turns.map((t) => ({
+        role: t.role === 'assistant' ? ('model' as const) : ('user' as const),
+        parts: [{ text: t.content }],
+      })),
+      { maxOutputTokens: codeMode ? 4096 : 3072, responseSchema: geminiChatSchema(codeMode) },
+    );
+    return normaliseChat(parseJson(text), codeMode);
   }
 }
 
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
-const DEFAULT_OPENAI_MODEL = 'gpt-5.4-mini';
+export const DEFAULT_OPENAI_MODEL = 'gpt-5.4-mini';
 
 const OPENAI_SCHEMA = {
   type: 'object',
@@ -184,14 +254,32 @@ export function openAISchema(codeMode: boolean) {
 
 /**
  * Newer models (GPT-5 and the o-series) think before answering. They take max_completion_tokens,
- * which also covers that thinking, and they refuse a custom temperature.
+ * which also covers that thinking, and they refuse a custom temperature. Older models get a
+ * plain output cap: chat replies run longer than hints.
  */
-export function openAILimits(model: string, withCode: boolean) {
+export function openAILimits(model: string, withCode: boolean, kind: 'hint' | 'chat' = 'hint') {
   if (/^(gpt-5|o\d)/.test(model))
     return { max_completion_tokens: withCode ? 6000 : 4000, reasoning_effort: 'low' };
+  if (kind === 'chat') return { temperature: 0.4, max_tokens: withCode ? 2200 : 900 };
   return { temperature: 0.4, max_tokens: withCode ? 1800 : 600 };
 }
 
+const OPENAI_CHAT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['reply'],
+  properties: { reply: { type: 'string' } },
+};
+
+export function openAIChatSchema(codeMode: boolean) {
+  return codeMode
+    ? {
+        ...OPENAI_CHAT_SCHEMA,
+        required: ['reply', 'code'],
+        properties: { ...OPENAI_CHAT_SCHEMA.properties, code: { type: ['string', 'null'] } },
+      }
+    : OPENAI_CHAT_SCHEMA;
+}
 export class OpenAIProvider implements LLMProvider {
   constructor(
     private readonly apiKey: string,
@@ -200,7 +288,11 @@ export class OpenAIProvider implements LLMProvider {
     private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
-  async hint(req: ProxyRequest): Promise<HintResponse> {
+  /** One chat-completions call. Returns the model's JSON text. Shared by hint and chat. */
+  private async complete(
+    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+    config: { limits: ReturnType<typeof openAILimits>; name: string; schema: object },
+  ): Promise<string> {
     let res: Response;
     try {
       res = await this.fetchFn(OPENAI_URL, {
@@ -208,26 +300,17 @@ export class OpenAIProvider implements LLMProvider {
         headers: { authorization: `Bearer ${this.apiKey}`, 'content-type': 'application/json' },
         body: JSON.stringify({
           model: this.model,
-          messages: buildMessages(req),
-          ...openAILimits(this.model, codeAllowedInReply(req)),
+          messages,
+          ...config.limits,
           response_format: {
             type: 'json_schema',
-            json_schema: {
-              name: 'hint',
-              strict: true,
-              schema: openAISchema(codeAllowedInReply(req)),
-            },
+            json_schema: { name: config.name, strict: true, schema: config.schema },
           },
         }),
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
     } catch (e) {
-      const timedOut = (e as Error)?.name === 'TimeoutError';
-      console.error(`upstream ${timedOut ? 'timeout' : 'network error'}`);
-      throw new ProviderError(
-        timedOut ? 'upstream timeout' : 'upstream unreachable',
-        timedOut ? 504 : 502,
-      );
+      throw upstreamFailure(e);
     }
     if (res.status === 429) throw new ProviderError('upstream rate limited', 429);
     if (!res.ok) {
@@ -245,12 +328,28 @@ export class OpenAIProvider implements LLMProvider {
     const body = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
     const content = body.choices?.[0]?.message?.content;
     if (!content) throw new ProviderError('empty model response', 502);
-    try {
-      return normalise(JSON.parse(content), codeAllowedInReply(req));
-    } catch (e) {
-      if (e instanceof ProviderError) throw e;
-      throw new ProviderError('model returned invalid JSON', 502);
-    }
+    return content;
+  }
+
+  async hint(req: ProxyRequest): Promise<HintResponse> {
+    const codeMode = codeAllowedInReply(req);
+    const content = await this.complete(buildMessages(req), {
+      limits: openAILimits(this.model, codeMode),
+      name: 'hint',
+      schema: openAISchema(codeMode),
+    });
+    return normalise(parseJson(content), codeMode);
+  }
+
+  async chat(req: ChatRequest): Promise<ChatResponse> {
+    const { system, turns } = buildChatMessages(req);
+    const codeMode = req.allowCode === true;
+    const content = await this.complete([{ role: 'system', content: system }, ...turns], {
+      limits: openAILimits(this.model, codeMode, 'chat'),
+      name: 'chat',
+      schema: openAIChatSchema(codeMode),
+    });
+    return normaliseChat(parseJson(content), codeMode);
   }
 }
 
