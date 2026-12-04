@@ -30,6 +30,8 @@ export const PrefsSchema = z.object({
     .max(CUSTOM_MINUTES.max)
     .catch(CUSTOM_MINUTES.default),
   autoHosts: z.array(z.string().min(1).max(253)).max(MAX_HOSTS).catch([]),
+  /** LeetCode: the side button shows time spent and fills up until Clippy asks. */
+  showTimer: z.boolean().catch(true),
   /** Code mode: replies may include full code. Off unless the user turns it on. */
   allowCode: z.boolean().catch(false),
 });
@@ -52,6 +54,7 @@ export function statusFor(p: Prefs, host: string | undefined, now: number): Stat
     sensitivity: p.sensitivity,
     practiceMode: p.practiceMode,
     customMinutes: p.customMinutes,
+    showTimer: p.showTimer,
     allowCode: p.allowCode,
     blockedHosts: [...p.suppressedHosts],
     autoHints: host !== undefined && p.autoHosts.includes(host),

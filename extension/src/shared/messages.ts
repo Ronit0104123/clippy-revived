@@ -124,6 +124,7 @@ export const MessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('setSensitivity'), level: SensitivitySchema }),
   z.strictObject({ type: z.literal('setPracticeMode'), mode: PracticeStyleSchema }),
   z.strictObject({ type: z.literal('setCustomMinutes'), minutes: CustomMinutesSchema }),
+  z.strictObject({ type: z.literal('setShowTimer'), on: z.boolean() }),
   // Code mode: replies may include full code. Popup only: a page can never turn it on.
   z.strictObject({ type: z.literal('setAllowCode'), allowed: z.boolean() }),
   // popup names the host; content may only change its own tab's host
@@ -162,6 +163,7 @@ export const StatusSchema = z.strictObject({
   sensitivity: SensitivitySchema,
   practiceMode: PracticeStyleSchema,
   customMinutes: CustomMinutesSchema,
+  showTimer: z.boolean(),
   /** Code mode is on: replies may include full code. */
   allowCode: z.boolean(),
   blockedHosts: z.array(host).max(500),
@@ -196,6 +198,7 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
   setSensitivity: ['popup'],
   setPracticeMode: ['popup'],
   setCustomMinutes: ['popup'],
+  setShowTimer: ['popup'],
   setAllowCode: ['popup'],
   setAutoHints: ['popup', 'content'],
   resetLearning: ['popup'],

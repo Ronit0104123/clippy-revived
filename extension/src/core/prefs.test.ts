@@ -22,6 +22,7 @@ describe('parsePrefs', () => {
       sensitivity: 1,
       practiceMode: 'practice',
       customMinutes: 30,
+      showTimer: true,
       autoHosts: [],
       allowCode: false,
     });

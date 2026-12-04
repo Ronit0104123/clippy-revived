@@ -623,6 +623,27 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
           el('div', { class: 'item-text' }, [
             el('label', {
               class: 'title',
+              text: 'Show time on the side button',
+              attrs: { for: 'show-timer' },
+            }),
+          ]),
+          toggle({
+            id: 'show-timer',
+            label: 'Show time on the side button',
+            checked: s.showTimer,
+            onChange: (v) => void act({ type: 'setShowTimer', on: v }),
+          }),
+        ]),
+        el('p', {
+          class: 'hint',
+          text: 'Minutes spent, and a bar that fills up until Clippy asks. Hover it for details.',
+        }),
+      ]),
+      section(null, [
+        el('div', { class: 'item flat' }, [
+          el('div', { class: 'item-text' }, [
+            el('label', {
+              class: 'title',
               text: 'Let Clippy write the solution',
               attrs: { for: 'allow-code' },
             }),

@@ -202,6 +202,11 @@ ol.steps li::marker { color: var(--muted); }
 .launcher:hover, .launcher:focus-visible { opacity: 1; width: 42px; background: var(--bg); }
 .launcher:active { transform: none; }
 .launcher[hidden] { display: none; }
+.launcher.timed { height: 58px; margin-top: -29px; flex-direction: column; gap: 3px; overflow: hidden; }
+.launcher .time { display: none; font: 600 10px/1 var(--font); font-variant-numeric: tabular-nums; }
+.launcher.timed .time { display: block; }
+.launcher .fill { display: none; position: absolute; left: 0; bottom: 0; width: 3px; height: calc(var(--p, 0) * 100%); background: var(--accent); transition: height var(--t); }
+.launcher.timed .fill { display: block; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .card, .skeleton, .thinking .badge svg { animation: none !important; }
@@ -213,6 +218,13 @@ const FIX_STEPS = [
   'Fix this line first. Later errors often go away with it.',
   'Run the code again.',
 ];
+
+/** "Ask Clippy. 5 of 15 min on this problem. Clippy asks by 15 min." */
+export function timerLabel(t: { spentMs: number; askAtMs: number; exact: boolean }): string {
+  const spent = Math.floor(t.spentMs / 60_000);
+  const at = Math.round(t.askAtMs / 60_000);
+  return `Ask Clippy. ${spent} of ${at} min on this problem. Clippy asks ${t.exact ? 'at' : 'by'} ${at} min.`;
+}
 
 export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) {
   const live = el('div', { class: 'sr', attrs: { 'aria-live': 'polite' } });
@@ -229,8 +241,10 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
       attrs: { type: 'button', hidden: '', 'aria-label': 'Ask Clippy', title: 'Ask Clippy' },
       on: { click: () => h.onAsk?.() },
     },
-    [mascot(20)],
+    [mascot(20), el('span', { class: 'time' }), el('span', { class: 'fill' })],
   );
+  const timeText = launcher.querySelector<HTMLElement>('.time')!;
+  const fill = launcher.querySelector<HTMLElement>('.fill')!;
   root.append(live, mini, launcher);
 
   let card: HTMLElement | null = null;
@@ -683,6 +697,19 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
     setLauncher(on: boolean) {
       launcherOn = on;
       syncLauncher();
+    },
+    /** Time on this problem on the side button, filling up until Clippy asks. Null hides it. */
+    setTimer(t: { spentMs: number; askAtMs: number; exact: boolean } | null) {
+      launcher.classList.toggle('timed', t !== null);
+      const label = t ? timerLabel(t) : 'Ask Clippy';
+      if (launcher.title !== label) {
+        launcher.title = label;
+        launcher.setAttribute('aria-label', label);
+      }
+      const minutes = t ? `${Math.floor(t.spentMs / 60_000)}m` : '';
+      if (timeText.textContent !== minutes) timeText.textContent = minutes;
+      const p = t && t.askAtMs > 0 ? Math.min(1, t.spentMs / t.askAtMs).toFixed(3) : '0';
+      if (fill.style.getPropertyValue('--p') !== p) fill.style.setProperty('--p', p);
     },
     /** for tests */
     current: () => current,

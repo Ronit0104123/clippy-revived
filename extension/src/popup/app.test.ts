@@ -50,6 +50,9 @@ function fake(overrides: Partial<PopupApi> = {}) {
         case 'setPracticeMode':
           prefs = { ...prefs, practiceMode: m.mode };
           break;
+        case 'setShowTimer':
+          prefs = { ...prefs, showTimer: m.on };
+          break;
         case 'setCustomMinutes':
           prefs = { ...prefs, customMinutes: m.minutes };
           break;
@@ -321,6 +324,17 @@ describe('popup: LeetCode problem', () => {
     q<HTMLInputElement>('#practice-interview')!.click();
     await flush();
     expect(calls).toContainEqual({ type: 'setPracticeMode', mode: 'interview' });
+  });
+
+  it('the side button timer is on by default and can be turned off', async () => {
+    const { api, calls } = fake();
+    await mountPopup(root, api).init();
+    openSettings();
+    const sw = q<HTMLInputElement>('#show-timer')!;
+    expect(sw.checked).toBe(true);
+    sw.click();
+    await flush();
+    expect(calls).toContainEqual({ type: 'setShowTimer', on: false });
   });
 
   it('custom shows one time for every problem, kept between 5 and 60 min', async () => {

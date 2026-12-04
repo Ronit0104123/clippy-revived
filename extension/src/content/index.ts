@@ -1,5 +1,5 @@
 import { classifyPage } from '../core/classifier';
-import { createDetector, type Detector } from '../core/detector';
+import { CONFIGS, createDetector, type Detector } from '../core/detector';
 import { buildVideoContext, extractContext } from '../core/extract';
 import { CUSTOM_MINUTES, problemSlug } from '../core/leetcode';
 import { blockedReason, effectiveScale } from '../core/prefs';
@@ -84,6 +84,17 @@ async function main() {
 
   const reason = () => (status ? blockedReason(status, Date.now()) : 'off');
   const mode = () => status?.practiceMode ?? 'practice';
+  /** When Clippy will ask at the latest: the custom time, or the budget's "well past" point. */
+  const sideTimer = (pr: ProblemTracker) => {
+    const t = time(pr);
+    const over =
+      (CONFIGS.coding.time?.overRatio ?? 1) * (status ? effectiveScale(status, 'coding') : 1);
+    return {
+      spentMs: pr.get().activeMs,
+      askAtMs: t.exact ? t.budgetMs : t.budgetMs * over,
+      exact: t.exact,
+    };
+  };
   const time = (pr: ProblemTracker) =>
     pr.timing(mode(), status?.customMinutes ?? CUSTOM_MINUTES.default);
 
@@ -326,6 +337,9 @@ async function main() {
 
     widget.setLauncher(!blocked && (pageType === 'coding' || pageType === 'video'));
     const solved = problem?.get().solved ?? false;
+    widget.setTimer(
+      !blocked && !solved && problem && status?.showTimer !== false ? sideTimer(problem) : null,
+    );
     if (widget.isAsking() && (blocked || solved)) widget.close();
     if (!blocked && !solved && !widget.isOpen() && detector.shouldPrompt(now)) {
       const ev = detector.evaluate(now);
