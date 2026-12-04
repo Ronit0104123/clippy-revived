@@ -1,7 +1,13 @@
-import { blockedReason } from '../core/prefs';
+import { blockedReason, WAIT_OPTIONS } from '../core/prefs';
 import type { PracticeMode } from '../core/leetcode';
 import type {
   AskNowResult,
+  ChatTurn,
+  FeedbackAction,
+  HintLevel,
+  HintResponse,
+  HintTurnResult,
+  ChatTurnResult,
   OpenChatResult,
   LastSent,
   Message,
@@ -11,6 +17,9 @@ import type {
   TabState,
 } from '../shared/messages';
 import { fmtClock } from '../core/extract';
+import { ERROR_COPY, FALLBACK_ERROR } from '../shared/errors';
+import { type ReplyPart, splitReply } from '../shared/reply';
+import { MAX_CHAT_TEXT_CHARS, MAX_CHAT_TURNS } from '../shared/messages';
 import { isBuiltInSite } from '../shared/sites';
 import { contextView } from '../ui/context-view';
 import { el } from '../ui/dom';
@@ -27,15 +36,29 @@ export type PopupApi = {
   askNow: (tabId: number) => Promise<AskNowResult>;
   /** Open the chat card in that tab (coding pages only). */
   openChat: (tabId: number) => Promise<OpenChatResult>;
+  /** One message of the side panel's own chat; the page re-reads the code and asks the helper. */
+  chat?: (tabId: number, messages: ChatTurn[]) => Promise<ChatTurnResult>;
+  /** One hint for the side panel's own hint view: the page re-reads itself and asks the helper. */
+  hint?: (tabId: number, level: HintLevel, previous: string[]) => Promise<HintTurnResult>;
+  /** "Got it", "Not helpful" and the like, passed on to the page. */
+  hintFeedback?: (tabId: number, action: FeedbackAction) => Promise<void>;
   reloadTab: (tabId: number) => Promise<void>;
   now: () => number;
   version: string;
+  /** 'side' = the Chrome side panel: it stays open and follows the active tab. */
+  layout?: 'popup' | 'side';
 };
 
 /** One home screen. Everything else is one tap behind the gear, with a way back. */
-type View = 'home' | 'settings' | 'sent';
-const BACK = { settings: 'home', sent: 'settings' } as const;
-const VIEW_TITLE = { settings: 'Settings', sent: 'What was sent' } as const;
+type View = 'home' | 'settings' | 'sent' | 'chat' | 'hint';
+const BACK = { settings: 'home', sent: 'settings', chat: 'home', hint: 'home' } as const;
+const VIEW_TITLE = {
+  settings: 'Settings',
+  sent: 'What was sent',
+  chat: 'Chat with Clippy',
+  hint: 'Hint',
+} as const;
+const NEXT_LEVEL = { 1: 'Show the approach', 2: 'Walk me through it' } as const;
 type SiteKind = 'unsupported' | 'builtin' | 'other';
 type Load<T> =
   { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; value: T };
@@ -58,6 +81,10 @@ const PRACTICE: Array<[PracticeMode, string, string]> = [
     'Interview pace',
     'Timed like a real interview: 15 / 25 / 40 min, with shorter, Socratic hints.',
   ],
+];
+const DISPLAY: Array<['popup' | 'side', string]> = [
+  ['popup', 'Popup'],
+  ['side', 'Side panel'],
 ];
 const PAGE_LABEL = {
   coding: 'Coding problem',
@@ -89,9 +116,28 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   let asking = false;
   let askNote: string | null = null;
   let advancedOpen = false;
+  // The side panel's chat. Memory only: gone when the panel closes or the tab changes.
+  let chatTurns: ChatTurn[] = [];
+  const chatCode = new WeakMap<ChatTurn, string>();
+  let chatBusy = false;
+  let chatError: string | null = null;
+  let chatDraft = '';
+  let chatSession = 0;
+  // The side panel's hint, the same way. Memory only, and gone when the tab changes.
+  let hintLevel: HintLevel = 1;
+  let hintShown: HintResponse | null = null;
+  let hintBusy = false;
+  let hintError: string | null = null;
+  let hintGiven: string[] = [];
+  let hintSession = 0;
 
   const time = (ms: number) =>
     new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+  // A popup gets out of the way once it has asked; a side panel stays open.
+  const closeIfPopup = () => {
+    if (api.layout !== 'side') window.close();
+  };
 
   // ---------- actions ----------
   async function act(m: Message) {
@@ -144,6 +190,12 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   // ---------- ask on demand ----------
   async function openChat() {
     if (tabId === undefined || asking) return;
+    // In the side panel the chat lives right here. A site that is not turned on yet still
+    // gets the page's one-time card first, so the user sees exactly what would be sent.
+    if (api.layout === 'side' && api.chat && status.state === 'ready' && status.value.autoHints) {
+      go('chat');
+      return;
+    }
     asking = true;
     askNote = null;
     render();
@@ -151,11 +203,20 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     asking = false;
     askNote = r.ok ? null : ASK_NOTE[r.reason];
     render();
-    if (r.ok) window.close(); // the chat is on the page, so get out of the way
+    if (r.ok) closeIfPopup(); // the chat is on the page, so get out of the way
   }
 
   async function askClippy() {
     if (tabId === undefined || asking) return;
+    // In the side panel the hint appears right here. A site that is not turned on yet still
+    // gets the page's one-time card first, so the user sees exactly what would be sent.
+    if (api.layout === 'side' && api.hint && status.state === 'ready' && status.value.autoHints) {
+      hintGiven = [];
+      hintShown = null;
+      go('hint');
+      void getHint(1);
+      return;
+    }
     asking = true;
     askNote = null;
     render();
@@ -163,7 +224,210 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     asking = false;
     askNote = r.ok ? null : ASK_NOTE[r.reason];
     render();
-    if (r.ok) window.close(); // the hint is on the page, so get out of the way
+    if (r.ok) closeIfPopup(); // the hint is on the page, so get out of the way
+  }
+
+  // ---------- hint (side panel) ----------
+  async function getHint(level: HintLevel) {
+    if (tabId === undefined || !api.hint || hintBusy) return;
+    const session = hintSession;
+    hintLevel = level;
+    hintBusy = true;
+    hintError = null;
+    render();
+    const res = await api.hint(tabId, level, hintGiven);
+    if (session !== hintSession) return; // the tab changed meanwhile
+    hintBusy = false;
+    if (res.ok) {
+      hintShown = res.hint;
+      hintGiven = [...hintGiven, res.hint.hint].slice(-2);
+    } else {
+      hintError = res.error;
+    }
+    render();
+  }
+
+  /** Tell the page how the hint went (it adjusts how often Clippy speaks up), then leave the hint. */
+  function rate(action: FeedbackAction, leave: boolean) {
+    if (tabId !== undefined) void api.hintFeedback?.(tabId, action);
+    if (leave) go('home');
+  }
+
+  function hintView(): Node {
+    const copy = hintError ? (ERROR_COPY[hintError] ?? FALLBACK_ERROR) : null;
+    if (hintBusy)
+      return panel('hint', [
+        el('p', { class: 'hint', text: `Getting the ${LEVEL_LABEL[hintLevel].toLowerCase()}…` }),
+        skeleton(),
+      ]);
+    if (copy)
+      return panel('hint', [
+        el('div', { class: 'banner error', attrs: { role: 'alert' } }, [
+          el('p', { text: copy.title }),
+          el('p', { text: copy.body }),
+        ]),
+        copy.retry ? btn('Try again', () => void getHint(hintLevel), 'btn primary', 'retry') : null,
+      ]);
+    if (!hintShown) return panel('hint', [skeleton()]);
+    // Two things to try are enough for a nudge; later levels are asked for, so show them all.
+    const steps = (hintLevel === 1 ? hintShown.steps.slice(0, 2) : hintShown.steps).map((t) =>
+      el('li', { text: t }),
+    );
+    const next = hintLevel < 3 ? ((hintLevel + 1) as 2 | 3) : null;
+    return panel('hint', [
+      el('p', { class: 'who', text: `${LEVEL_LABEL[hintLevel]} · AI hint` }),
+      el('p', { class: 'hint-text', text: hintShown.hint, attrs: { 'data-testid': 'hint' } }),
+      el('div', { class: 'block' }, [
+        el('p', { class: 'who', text: 'Try this' }),
+        el('ol', { class: 'steps' }, steps),
+      ]),
+      hintShown.code ? codeBlock(hintShown.code, 'Suggested code') : null,
+      el('div', { class: 'block' }, [
+        next
+          ? btn(
+              NEXT_LEVEL[hintLevel as 1 | 2],
+              () => {
+                rate('biggerHint', false);
+                void getHint(next);
+              },
+              'btn primary',
+              'next-hint',
+            )
+          : null,
+        btn('Got it', () => rate('helpful', true), next ? 'btn' : 'btn primary', 'got-it'),
+        btn('Chat with Clippy', () => go('chat'), 'btn quiet', 'chat'),
+        btn('Not helpful', () => rate('notHelpful', true), 'btn quiet', 'not-helpful'),
+      ]),
+    ]);
+  }
+
+  // ---------- chat (side panel) ----------
+  /** The last turns that fit a request, starting with the user's (a conversation can't open with a reply). */
+  function sendableTurns(): ChatTurn[] {
+    const recent = chatTurns
+      .slice(-MAX_CHAT_TURNS)
+      .map((t) => ({ role: t.role, text: t.text.slice(0, MAX_CHAT_TEXT_CHARS) }));
+    while (recent[0]?.role === 'assistant') recent.shift();
+    return recent;
+  }
+
+  async function sendChat() {
+    const text = chatDraft.trim();
+    if (!text || chatBusy || tabId === undefined || !api.chat) return;
+    const session = chatSession;
+    const turn: ChatTurn = { role: 'user', text };
+    chatTurns.push(turn);
+    chatDraft = '';
+    chatError = null;
+    chatBusy = true;
+    render();
+    const res = await api.chat(tabId, sendableTurns());
+    if (session !== chatSession) return; // the tab changed meanwhile
+    chatBusy = false;
+    if (res.ok) {
+      const answer: ChatTurn = { role: 'assistant', text: res.reply };
+      if (res.code) chatCode.set(answer, res.code);
+      chatTurns.push(answer);
+    } else {
+      // Take the message back so it can be sent again, and say what went wrong.
+      chatTurns.pop();
+      chatDraft = text;
+      chatError = res.error;
+    }
+    render();
+  }
+
+  async function copyCode(code: string, note: HTMLElement) {
+    try {
+      await navigator.clipboard.writeText(code);
+      note.textContent = 'Copied';
+    } catch {
+      note.textContent = 'Select the code and press Ctrl+C (⌘C on Mac)';
+    }
+  }
+
+  function codeBlock(code: string, label: string) {
+    const note = el('span', { class: 'hint', attrs: { role: 'status' } });
+    return el('div', { class: 'code-block', attrs: { 'data-testid': 'code' } }, [
+      el('p', { class: 'who', text: label }),
+      el('pre', { attrs: { tabindex: '0', 'aria-label': label } }, [el('code', { text: code })]),
+      el('div', { class: 'row' }, [
+        btn('Copy', () => void copyCode(code, note), 'btn small', 'copy-code'),
+        note,
+      ]),
+    ]);
+  }
+
+  function chatMessage(turn: ChatTurn) {
+    const code = chatCode.get(turn);
+    // Clippy's reply may hold one block of pseudocode: show it as a block, not as prose.
+    const parts: ReplyPart[] =
+      turn.role === 'assistant' ? splitReply(turn.text) : [{ kind: 'text', text: turn.text }];
+    return el('div', { class: `msg ${turn.role}` }, [
+      el('p', { class: 'who', text: turn.role === 'user' ? 'You' : 'Clippy' }),
+      ...parts.map((p) =>
+        p.kind === 'pseudocode'
+          ? codeBlock(p.text, 'Pseudocode')
+          : el('p', { class: 'bubble', text: p.text }),
+      ),
+      code ? codeBlock(code, 'Suggested code') : null,
+    ]);
+  }
+
+  /** The conversation (scrolls) and the box to type in (pinned underneath). */
+  function chatView(): Node[] {
+    const copy = chatError ? (ERROR_COPY[chatError] ?? FALLBACK_ERROR) : null;
+    const msgs = el(
+      'div',
+      {
+        class: 'msgs',
+        attrs: { role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation' },
+      },
+      [
+        chatTurns.length
+          ? null
+          : el('p', {
+              class: 'hint',
+              text: 'Ask me anything about this problem. I can see your current code, so I can point at lines.',
+            }),
+        ...chatTurns.map(chatMessage),
+        chatBusy
+          ? el('div', { class: 'msg assistant', attrs: { 'aria-busy': 'true' } }, [
+              el('p', { class: 'who', text: 'Clippy' }),
+              el('p', { class: 'bubble', text: 'Looking at your code…' }),
+            ])
+          : null,
+        copy
+          ? el('div', { class: 'banner error', attrs: { role: 'alert' } }, [
+              el('p', { text: copy.title }),
+              el('p', { text: copy.body }),
+            ])
+          : null,
+      ],
+    );
+    const input = el('textarea', {
+      attrs: {
+        rows: '2',
+        maxlength: String(MAX_CHAT_TEXT_CHARS),
+        placeholder: 'Ask about your code, e.g. "what is wrong with my loop?"',
+        'aria-label': 'Message to Clippy',
+        'data-focus': 'chat-input',
+      },
+    });
+    input.value = chatDraft;
+    input.addEventListener('input', () => (chatDraft = input.value));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        void sendChat();
+      }
+    });
+    const send = btn(chatBusy ? 'Thinking…' : 'Send', () => void sendChat(), 'btn primary', 'send');
+    send.disabled = chatBusy;
+    return [
+      panel('chat', [msgs]),
+      el('div', { class: 'composer' }, [input, el('div', { class: 'row end' }, [send])]),
+    ];
   }
 
   // ---------- small builders ----------
@@ -248,7 +512,16 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
     if (to === 'sent') void loadSent();
     render();
     // Land on the way back, or on what was pressed to get here.
-    const id = to === 'home' ? 'settings' : to === 'settings' && from === 'sent' ? 'sent' : 'back';
+    const id =
+      to === 'chat'
+        ? 'chat-input'
+        : to === 'home'
+          ? from === 'chat'
+            ? 'chat'
+            : 'settings'
+          : to === 'settings' && from === 'sent'
+            ? 'sent'
+            : 'back';
     container.querySelector<HTMLElement>(`[data-focus="${id}"]`)?.focus();
   }
 
@@ -318,11 +591,7 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         action:
           tabId === undefined
             ? null
-            : main(
-                'Reload page',
-                'reload',
-                () => void api.reloadTab(tabId!).then(() => window.close()),
-              ),
+            : main('Reload page', 'reload', () => void api.reloadTab(tabId!).then(closeIfPopup)),
       };
     const ask = main(asking ? 'One moment…' : 'Get a hint', 'ask', () => void askClippy());
     ask.disabled = asking;
@@ -559,6 +828,48 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       }),
     );
 
+    const radios = <T extends string | number | null>(
+      name: string,
+      labelId: string,
+      options: Array<[T, string]>,
+      selected: T,
+      onPick: (v: T) => void,
+      cls: string,
+    ) =>
+      el(
+        'div',
+        { class: `segmented ${cls}`, attrs: { role: 'radiogroup', 'aria-labelledby': labelId } },
+        options.map(([value, label]) => {
+          const id = `${name}-${value}`;
+          const input = el('input', {
+            attrs: { type: 'radio', name, id, value: String(value), 'data-focus': id },
+          });
+          input.checked = selected === value;
+          input.addEventListener('change', () => onPick(value));
+          return el('label', { attrs: { for: id } }, [input, el('span', { text: label })]);
+        }),
+      );
+    const waitOptions: Array<[number | null, string]> = [
+      [null, 'Auto'],
+      ...WAIT_OPTIONS.map((m): [number, string] => [m, String(m)]),
+    ];
+    const wait = radios(
+      'wait',
+      'wait-label',
+      waitOptions,
+      s.waitMinutes,
+      (minutes) => void act({ type: 'setWaitMinutes', minutes }),
+      'six',
+    );
+    const display = radios(
+      'display',
+      'display-label',
+      DISPLAY,
+      s.display,
+      (d) => void act({ type: 'setDisplay', display: d }),
+      'two',
+    );
+
     const advanced = el('details', { class: 'advanced' }, [
       el('summary', { text: 'Advanced', attrs: { 'data-focus': 'advanced' } }),
       el('div', { class: 'stack' }, [
@@ -607,6 +918,20 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
           el('p', { class: 'hint', text: PRACTICE.find(([v]) => v === s.practiceMode)?.[2] ?? '' }),
         ],
         'practice-label',
+      ),
+      section(
+        'Wait before offering help (minutes)',
+        [
+          wait,
+          el('p', {
+            class: 'hint',
+            text:
+              s.waitMinutes === null
+                ? "Based on the problem's difficulty."
+                : `Clippy offers help after ${s.waitMinutes} minutes on a problem. Clearly wrong code or repeated failed runs can still bring it up sooner. Dismissing a hint pauses it for 10 minutes.`,
+          }),
+        ],
+        'wait-label',
       ),
       section(null, [
         el('div', { class: 'item flat' }, [
@@ -661,6 +986,17 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
             : null,
         ],
         'sens-label',
+      ),
+      section(
+        'Open Clippy as',
+        [
+          display,
+          el('p', {
+            class: 'hint',
+            text: 'Takes effect the next time you click the toolbar icon.',
+          }),
+        ],
+        'display-label',
       ),
       ...(onYouTube ? [] : leetcode),
       kind === 'builtin' && host
@@ -729,7 +1065,9 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       if (current === 'home') body.push(home(s));
       if (current === 'sent') body.push(sentPanel());
       if (current === 'settings') body.push(settings(s));
-      if (notice && current !== 'sent')
+      if (current === 'chat') body.push(...chatView());
+      if (current === 'hint') body.push(hintView());
+      if (notice && current !== 'sent' && current !== 'chat' && current !== 'hint')
         body.push(el('p', { class: 'hint notice', text: notice, attrs: { role: 'status' } }));
     }
     if (current === 'home')
@@ -751,6 +1089,10 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       const panel = container.querySelector('.panel');
       if (panel) panel.scrollTop = scrollTop;
     }
+    if (current === 'chat') {
+      const msgs = container.querySelector('.panel');
+      if (msgs) msgs.scrollTop = msgs.scrollHeight;
+    }
     if (pageScroll > 0 && document.scrollingElement)
       document.scrollingElement.scrollTop = pageScroll;
     if (focusId)
@@ -758,24 +1100,21 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
   }
 
   // ---------- boot ----------
-  let lastTabSig = '';
-  async function poll() {
-    if (tabId === undefined) return;
-    tab = await api.tabState(tabId);
-    const sig = JSON.stringify(tab);
-    if (sig !== lastTabSig && current === 'home') {
-      lastTabSig = sig;
-      render();
-    }
-  }
-
-  async function init() {
-    render();
+  /** Read the active tab: where it is, Clippy's status for its host, and what the page says. */
+  async function loadTab() {
     const t = await api.activeTab();
     tabId = t.id;
     url = t.url;
+    askNote = null;
+    tab = tabId !== undefined ? await api.tabState(tabId) : null;
+    // Chrome only shows a tab's address to the popup that was just opened on it. A side panel
+    // that stays open does not get it, so the page itself says where it is.
+    const where = url ?? tab?.href;
+    knownHref = tab?.href;
+    host = undefined;
+    kind = 'unsupported';
     try {
-      const u = url ? new URL(url) : null;
+      const u = where ? new URL(where) : null;
       if (u && (u.protocol === 'http:' || u.protocol === 'https:')) {
         host = u.hostname;
         kind = isBuiltInSite(u.href) ? 'builtin' : 'other';
@@ -788,8 +1127,48 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
       r.ok && r.status
         ? { state: 'ready', value: r.status }
         : { state: 'error', message: r.ok ? 'no status' : r.error };
-    tab = tabId !== undefined ? await api.tabState(tabId) : null;
     lastTabSig = JSON.stringify(tab);
+  }
+
+  /** A different page: the chat was about the other page's code, so start fresh. */
+  async function newPage() {
+    chatTurns = [];
+    chatBusy = false;
+    chatError = null;
+    chatDraft = '';
+    chatSession++;
+    hintShown = null;
+    hintBusy = false;
+    hintError = null;
+    hintGiven = [];
+    hintSession++;
+    if (current === 'chat' || current === 'hint') current = 'home';
+    await loadTab();
+    render();
+  }
+
+  let knownHref: string | undefined;
+  let lastTabSig = '';
+  async function poll() {
+    // A side panel stays open while the user switches tabs, so follow the active one.
+    if (api.layout === 'side') {
+      const t = await api.activeTab();
+      if (t.id !== tabId || t.url !== url) return newPage();
+    }
+    if (tabId === undefined) return;
+    tab = await api.tabState(tabId);
+    // The same tab can move to another problem without a reload.
+    if (api.layout === 'side' && tab?.href !== knownHref) return newPage();
+    const sig = JSON.stringify(tab);
+    if (sig !== lastTabSig && current === 'home') {
+      lastTabSig = sig;
+      render();
+    }
+  }
+
+  async function init() {
+    render();
+    await loadTab();
     render();
   }
 

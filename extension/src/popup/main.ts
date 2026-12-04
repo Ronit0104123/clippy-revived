@@ -1,5 +1,9 @@
 import {
   AskNowResultSchema,
+  type ChatTurnResult,
+  ChatTurnResultSchema,
+  type HintTurnResult,
+  HintTurnResultSchema,
   type AskNowResult,
   type OpenChatResult,
   OpenChatResultSchema,
@@ -46,9 +50,39 @@ const api: PopupApi = {
       return { ok: false, reason: 'no_page' };
     }
   },
+  async chat(tabId, messages): Promise<ChatTurnResult> {
+    try {
+      const reply: unknown = await chrome.tabs.sendMessage(tabId, { type: 'chatTurn', messages });
+      const parsed = ChatTurnResultSchema.safeParse(reply);
+      return parsed.success ? parsed.data : { ok: false, error: 'bad_response' };
+    } catch {
+      return { ok: false, error: 'no_page' }; // no content script in that tab
+    }
+  },
+  async hint(tabId, level, previous): Promise<HintTurnResult> {
+    try {
+      const reply: unknown = await chrome.tabs.sendMessage(tabId, {
+        type: 'hintTurn',
+        level,
+        ...(previous.length ? { previous } : {}),
+      });
+      const parsed = HintTurnResultSchema.safeParse(reply);
+      return parsed.success ? parsed.data : { ok: false, error: 'bad_response' };
+    } catch {
+      return { ok: false, error: 'no_page' };
+    }
+  },
+  async hintFeedback(tabId, action) {
+    try {
+      await chrome.tabs.sendMessage(tabId, { type: 'hintFeedback', action });
+    } catch {
+      /* the page is gone; nothing to tell */
+    }
+  },
   reloadTab: (tabId) => chrome.tabs.reload(tabId),
   now: Date.now,
   version: chrome.runtime.getManifest().version,
+  layout: document.body.classList.contains('side') ? 'side' : 'popup',
 };
 
 adoptCss(document, POPUP_CSS);
