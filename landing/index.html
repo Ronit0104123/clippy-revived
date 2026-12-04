@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en" data-type="software">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Clippy, Revived: LeetCode hint helper for DSA practice</title>
+    <meta
+      name="description"
+      content="A Chrome extension that notices when you're stuck on a LeetCode problem and points at the line to look at, without giving the answer away."
+    />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#181818" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Clippy, Revived: LeetCode hint helper for DSA practice" />
+    <meta
+      property="og:description"
+      content="Hints that point at the line in your code and the test that fails. It asks before it helps and keeps the solution off by default."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- <link rel="canonical" href="https://YOUR-DOMAIN/" /> once the page has a domain -->
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <!--
+      Store link: every "Add to Chrome" button points at https://chromewebstore.google.com/
+      until the listing is live. Swap those hrefs (search for data-store) for the listing URL.
+      Deal: kind software · hero split · nav plain · rhythm dark-band (privacy) · close close-type ·
+      footer columns · buttons solid · mark: the extension's paperclip · palette: the extension's
+      tokens (extension/src/ui/tokens.ts) · type Geist + Geist Mono.
+    -->
+    <header class="nav">
+      <div class="wrap nav__row">
+        <a class="skip-link" href="#top">Skip to content</a>
+        <a class="brand" href="#top" aria-label="Clippy, Revived home">
+          <svg
+            class="mascot"
+            viewBox="0 0 32 32"
+            width="28"
+            height="28"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M11 10v12.5a5 5 0 0 0 10 0V8.5a3.5 3.5 0 0 0-7 0V21a1.5 1.5 0 0 0 3 0V11"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <circle class="spark" cx="25" cy="7" r="2.5" />
+          </svg>
+          <span>Clippy, Revived</span>
+        </a>
+        <nav class="nav__links" aria-label="Sections">
+          <a href="#product">Product</a>
+          <a href="#features">Features</a>
+          <a href="#privacy">Privacy</a>
+          <a href="#faq">Questions</a>
+        </nav>
+        <a
+          class="btn btn--primary nav__cta"
+          data-store
+          href="https://chromewebstore.google.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Add to Chrome</a
+        >
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- 1. Hero -->
+      <section class="hero" id="hero">
+        <div class="wrap grid">
+          <div class="hero-text">
+            <h1 class="enter-words">
+              <span class="w"><span>LeetCode</span></span> <span class="w"><span>hint</span></span>
+              <span class="w"><span>helper</span></span> <span class="w"><span>for</span></span>
+              <span class="w"><span>DSA</span></span> <span class="w"><span>practice</span></span>
+            </h1>
+            <p class="hero__lead enter-up">
+              Clippy is a Chrome extension that notices when your runs keep failing, asks before it
+              helps, then points at the line to look at without giving the answer away.
+            </p>
+            <div class="btn-row enter-up">
+              <a
+                class="btn btn--primary"
+                data-store
+                href="https://chromewebstore.google.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                >Add to Chrome</a
+              >
+              <a class="btn btn--secondary" href="#how">See how it works</a>
+            </div>
+            <p class="hero__fact enter-up">Three hint levels: nudge, approach, walkthrough.</p>
+          </div>
+
+          <div
+            class="hero-visual enter-settle"
+            role="img"
+            aria-label="Clippy's card over a code editor, asking whether you want a hint after two failed runs"
+          >
+            <div class="win">
+              <div class="win__bar">
+                <span class="dots"></span><span class="win__title">solution.py</span>
+              </div>
+              <ol class="code">
+                <li><code>class Solution:</code></li>
+                <li><code>&nbsp;&nbsp;def lengthOfLongestSubstring(self, s):</code></li>
+                <li><code>&nbsp;&nbsp;&nbsp;&nbsp;seen = {}</code></li>
+                <li><code>&nbsp;&nbsp;&nbsp;&nbsp;left = best = 0</code></li>
+                <li><code>&nbsp;&nbsp;&nbsp;&nbsp;for right, ch in enumerate(s):</code></li>
+                <li><code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;if ch in seen:</code></li>
+                <li class="lit">
+                  <code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;left = seen[ch] + 1</code>
+                </li>
+                <li><code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;seen[ch] = right</code></li>
+                <li>
+                  <code
+                    >&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;best = max(best, right - left + 1)</code
+                  >
+                </li>
+                <li><code>&nbsp;&nbsp;&nbsp;&nbsp;return best</code></li>
+              </ol>
+              <div class="console">
+                <p class="result__status">Wrong answer</p>
+                <div class="console__rows">
+                  <div><span>Input</span><code>s = "abba"</code></div>
+                  <div><span>Output</span><code>3</code></div>
+                  <div><span>Expected</span><code>2</code></div>
+                </div>
+              </div>
+            </div>
+            <div class="float-card">
+              <div class="float-card__head">
+                <svg
+                  class="mascot"
+                  viewBox="0 0 32 32"
+                  width="22"
+                  height="22"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path
+                    d="M11 10v12.5a5 5 0 0 0 10 0V8.5a3.5 3.5 0 0 0-7 0V21a1.5 1.5 0 0 0 3 0V11"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <circle class="spark" cx="25" cy="7" r="2.5" />
+                </svg>
+                <strong>Looks tricky. Want a hint?</strong>
+              </div>
+              <p>Two runs failed on the same test.</p>
+              <div class="chips">
+                <span class="chip chip--on">Yes, a hint</span><span class="chip">Not now</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Product: the app frame -->
+      <section class="section" id="product">
+        <div class="wrap">
+          <div class="head">
+            <h2>
+              Hints that point at your code.
+              <span class="muted">Never the answer unless you ask.</span>
+            </h2>
+          </div>
+          <div
+            class="app-frame"
+            role="img"
+            aria-label="A LeetCode editor with line 7 highlighted beside Clippy's side panel, which gives a nudge about line 7 and the failing test abba"
+          >
+            <div class="app-frame__bar">
+              <span class="dots"></span>
+              <span class="win__title">Longest substring without repeating characters</span>
+            </div>
+            <div class="app-frame__body">
+              <div class="pane pane--editor">
+                <ol class="code">
+                  <li><code>class Solution:</code></li>
+                  <li>
+                    <code
+                      >&nbsp;&nbsp;&nbsp;&nbsp;def lengthOfLongestSubstring(self, s: str) -&gt;
+                      int:</code
+                    >
+                  </li>
+                  <li><code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;seen = {}</code></li>
+                  <li>
+                    <code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;left = best = 0</code>
+                  </li>
+                  <li>
+                    <code
+                      >&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;for right, ch in
+                      enumerate(s):</code
+                    >
+                  </li>
+                  <li>
+                    <code
+                      >&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;if ch
+                      in seen:</code
+                    >
+                  </li>
+                  <li class="lit">
+                    <code
+                      >&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;left
+                      = seen[ch] + 1</code
+                    >
+                  </li>
+                  <li>
+                    <code
+                      >&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;seen[ch]
+                      = right</code
+                    >
+                  </li>
+                  <li>
+                    <code
+                      >&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;best
+                      = max(best, right - left + 1)</code
+                    >
+                  </li>
+                  <li><code>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;return best</code></li>
+                </ol>
+                <div class="result">
+                  <p class="result__status">Wrong answer</p>
+                  <dl>
+                    <div>
+                      <dt>Input</dt>
+                      <dd><code>s = "abba"</code></dd>
+                    </div>
+                    <div>
+                      <dt>Output</dt>
+                      <dd><code>3</code></dd>
+                    </div>
+                    <div>
+                      <dt>Expected</dt>
+                      <dd><code>2</code></dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
+              <div class="pane pane--clippy">
+                <div class="panel-head">
+                  <svg
+                    class="mascot"
+                    viewBox="0 0 32 32"
+                    width="22"
+                    height="22"
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <path
+                      d="M11 10v12.5a5 5 0 0 0 10 0V8.5a3.5 3.5 0 0 0-7 0V21a1.5 1.5 0 0 0 3 0V11"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <circle class="spark" cx="25" cy="7" r="2.5" />
+                  </svg>
+                  <strong>Clippy</strong>
+                </div>
+                <div class="ladder" aria-hidden="true">
+                  <span class="ladder__step is-on">Nudge</span>
+                  <span class="ladder__step">Approach</span>
+                  <span class="ladder__step">Walkthrough</span>
+                </div>
+                <p class="hint-text">
+                  <span class="tag">Line 7</span> On <code>"abba"</code>, the second
+                  <code>a</code> moves <code>left</code> back to 1, but the window already starts at
+                  2. Can the left edge of a window ever move left?
+                </p>
+                <div class="chips">
+                  <span class="chip">Stronger hint</span><span class="chip">Chat with Clippy</span>
+                </div>
+                <div class="chat-row"><span>Ask about your code…</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Who it's for -->
+      <section class="section" id="who">
+        <div class="wrap">
+          <input type="checkbox" id="motion-pause" class="sr" aria-label="Pause animations" />
+          <div class="head">
+            <h2>Built for students and working engineers</h2>
+          </div>
+          <div class="grid cards-2">
+            <article class="card">
+              <div class="card__visual">
+                <div class="ladder-loop loop" aria-hidden="true">
+                  <span>Nudge</span><span>Approach</span><span>Walkthrough</span>
+                </div>
+                <label class="pause" for="motion-pause">Pause animation</label>
+              </div>
+              <h3>Students learn the pattern</h3>
+              <p>
+                Start with a nudge, step up to the approach, and open the walkthrough only when you
+                still need it.
+              </p>
+            </article>
+            <article class="card">
+              <div class="card__visual">
+                <div class="modes" aria-hidden="true">
+                  <div class="modes__seg">
+                    <span>Practice</span><span class="is-on">Interview</span><span>Custom</span>
+                  </div>
+                  <dl class="modes__rows">
+                    <div>
+                      <dt>Easy</dt>
+                      <dd>15 min</dd>
+                    </div>
+                    <div>
+                      <dt>Medium</dt>
+                      <dd>25 min</dd>
+                    </div>
+                    <div>
+                      <dt>Hard</dt>
+                      <dd>40 min</dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
+              <h3>Engineers practise at interview pace</h3>
+              <p>
+                Interview timing waits as long as a live round would. Custom sets your own budget,
+                from 5 to 60 minutes.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. How it works -->
+      <section class="section section--surface" id="how">
+        <div class="wrap">
+          <div class="head">
+            <h2>How Clippy decides to help</h2>
+          </div>
+          <div class="diagram card card--flat" aria-hidden="true">
+            <svg
+              class="diagram__lines"
+              viewBox="0 0 1000 220"
+              preserveAspectRatio="none"
+              focusable="false"
+            >
+              <path class="line" d="M230 19 C 320 19, 310 110, 400 110" />
+              <path class="line" d="M230 110 L 400 110" />
+              <path class="line" d="M230 201 C 320 201, 310 110, 400 110" />
+              <path class="line" d="M600 110 L 770 110" />
+              <path pathLength="1" class="pulse loop" d="M230 19 C 320 19, 310 110, 400 110" />
+              <path pathLength="1" class="pulse loop p2" d="M230 110 L 400 110" />
+              <path pathLength="1" class="pulse loop p3" d="M230 201 C 320 201, 310 110, 400 110" />
+              <path pathLength="1" class="pulse loop p4" d="M600 110 L 770 110" />
+            </svg>
+            <div class="diagram__in">
+              <span class="node">3 failed runs</span>
+              <span class="node">The same error twice</span>
+              <span class="node">Time past the budget</span>
+            </div>
+            <span class="node node--hub">Struggle score<small>kept on your device</small></span>
+            <span class="node node--out">Want a hint?</span>
+            <label class="pause" for="motion-pause">Pause animation</label>
+          </div>
+          <ol class="steps">
+            <li>
+              <h3>Notices</h3>
+              <p>
+                Failed runs, a repeated error and time past the problem's budget add to a score on
+                your device.
+              </p>
+            </li>
+            <li>
+              <h3>Asks first</h3>
+              <p>
+                The first time on a site, Clippy shows what it would send and waits for you to turn
+                it on.
+              </p>
+            </li>
+            <li>
+              <h3>Hints</h3>
+              <p>
+                Say yes and it names the line and the failing test. Ask again for a stronger hint.
+              </p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- 5. Features bento -->
+      <section class="section" id="features">
+        <div class="wrap">
+          <div class="head">
+            <h2>What else Clippy does</h2>
+          </div>
+          <div class="grid bento">
+            <article class="card b-7">
+              <div class="card__visual">
+                <ol class="code code--mini" aria-hidden="true">
+                  <li><code>def merge(a, b):</code></li>
+                  <li><code>&nbsp;&nbsp;&nbsp;&nbsp;i = j = 0</code></li>
+                  <li><code>&nbsp;&nbsp;&nbsp;&nbsp;out = []</code></li>
+                  <li>
+                    <code>&nbsp;&nbsp;&nbsp;&nbsp;while i &lt; len(a) and j &lt; len(b):</code>
+                  </li>
+                </ol>
+              </div>
+              <h3>Reads your whole file as text</h3>
+              <p>
+                Clippy reads the editor's code itself, never a screenshot, so lines scrolled off
+                screen count too.
+              </p>
+            </article>
+            <article class="card b-5">
+              <div class="card__visual">
+                <div class="tip" aria-hidden="true">
+                  <strong>Line 4</strong> This bracket never closes.
+                  <span class="tip__link">Show the fix</span>
+                </div>
+              </div>
+              <h3>Catches typos without an AI call</h3>
+              <p>
+                Brackets that can't match and random typing get an instant tip made on your device.
+              </p>
+            </article>
+            <article class="card b-5">
+              <div class="card__visual">
+                <div class="bubbles" aria-hidden="true">
+                  <span class="bubble bubble--me">Why does my loop skip the last item?</span>
+                  <span class="bubble"
+                    >Check line 4: what is <code>i</code> when the loop ends?</span
+                  >
+                </div>
+              </div>
+              <h3>Chats beside the problem</h3>
+              <p>
+                Ask in the side panel. Clippy re-reads your editor and latest failing test with
+                every message.
+              </p>
+            </article>
+            <article class="card b-7">
+              <div class="card__visual">
+                <div class="toggle-row" aria-hidden="true">
+                  <span>Let Clippy write the solution</span>
+                  <span class="switch"><span class="thumb"></span></span>
+                </div>
+              </div>
+              <h3>Keeps the solution off by default</h3>
+              <p>
+                With code mode off, Clippy teaches with hints and questions. Pseudocode comes only
+                after five messages.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Privacy: dark band with the statement moment -->
+      <section class="section ground-inverse" id="privacy" data-moment="statement">
+        <div class="wrap grid privacy">
+          <div class="privacy__text">
+            <h2 class="statement">
+              <span>Nothing leaves the page until you turn Clippy on for that site.</span>
+            </h2>
+            <ul class="facts">
+              <li>You see exactly what would be sent before you agree.</li>
+              <li>Emails, API keys and card numbers are redacted before anything leaves.</li>
+              <li>
+                Open source under the MIT licence:
+                <a
+                  class="link"
+                  href="https://github.com/Ronit0104123/clippy-revived"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >read the code on GitHub</a
+                >.
+              </li>
+            </ul>
+          </div>
+          <div class="ctx" aria-hidden="true">
+            <div class="ctx__title">Turn on hints for leetcode.com?</div>
+            <p class="ctx__lead">This is what Clippy would send when you ask for a hint.</p>
+            <div class="ctx__section">
+              <div class="ctx__head"><span>Problem</span></div>
+              <p class="ctx__body">Longest substring without repeating characters · Medium</p>
+            </div>
+            <div class="ctx__section">
+              <div class="ctx__head"><span>Your code</span><span>10 lines</span></div>
+              <pre class="ctx__body">
+6:       if ch in seen:
+7:           left = seen[ch] + 1
+8:       seen[ch] = right
+9:       best = max(best, right - left + 1)</pre>
+            </div>
+            <div class="ctx__section">
+              <div class="ctx__head"><span>Latest failing test</span></div>
+              <pre class="ctx__body">Input s = "abba" · Output 3 · Expected 2</pre>
+            </div>
+            <div class="ctx__section">
+              <div class="ctx__head"><span>Your notes</span></div>
+              <p class="ctx__body">Ask <span class="redacted">email</span> about the edge cases</p>
+            </div>
+            <div class="chips">
+              <span class="chip chip--on">Turn on</span><span class="chip">Not now</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Questions -->
+      <section class="section" id="faq">
+        <div class="wrap grid faq">
+          <div class="faq__head">
+            <h2>Questions</h2>
+          </div>
+          <dl class="faq__list">
+            <div>
+              <dt>Will Clippy give me the answer?</dt>
+              <dd>
+                Not unless you turn on code mode in the popup. It skips the learning step, so it is
+                your call.
+              </dd>
+            </div>
+            <div>
+              <dt>Which sites does it work on?</dt>
+              <dd>
+                LeetCode problem pages, and YouTube videos when you keep rewinding the same part.
+                Chat is LeetCode only.
+              </dd>
+            </div>
+            <div>
+              <dt>What is sent, and when?</dt>
+              <dd>
+                After you say yes: the problem, your code with line numbers and your latest failing
+                test. Never a screenshot.
+              </dd>
+            </div>
+            <div>
+              <dt>Which languages does it know?</dt>
+              <dd>
+                Every language LeetCode offers. Typo and bracket checks on your device cover most of
+                them.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+    </main>
+
+    <!-- 8. Close and footer -->
+    <footer class="closing" id="contact">
+      <div class="wrap closing__wrap">
+        <div class="close">
+          <h2>Clippy for your next LeetCode session</h2>
+          <p>Install it once, then open a problem. Clippy stays quiet until you look stuck.</p>
+          <a
+            class="btn btn--primary btn--xl"
+            data-store
+            href="https://chromewebstore.google.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Add to Chrome</a
+          >
+        </div>
+        <div class="directory">
+          <p class="wordmark" aria-hidden="true">Clippy, Revived</p>
+          <nav class="directory__links" aria-label="Footer">
+            <a href="#how">How it works</a>
+            <a href="#features">Features</a>
+            <a href="#privacy">Privacy</a>
+            <a
+              href="https://github.com/Ronit0104123/clippy-revived"
+              target="_blank"
+              rel="noopener noreferrer"
+              >GitHub</a
+            >
+            <a
+              href="https://github.com/Ronit0104123/clippy-revived/blob/main/docs/PRIVACY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Privacy policy</a
+            >
+          </nav>
+          <p class="legal">© 2026 Clippy, Revived · MIT licence</p>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>
