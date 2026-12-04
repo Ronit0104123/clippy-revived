@@ -1,7 +1,7 @@
 /* global console, process, URL */
 // Packs dist/ into a Chrome Web Store zip after checking the build is release-safe.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
@@ -15,7 +15,9 @@ const matches = manifest.content_scripts.flatMap((c) => c.matches);
 if (matches.some((m) => /localhost|127\.0\.0\.1/.test(m))) fail('localhost in content_scripts');
 if (manifest.host_permissions?.length) fail('unexpected host_permissions');
 const perms = [...manifest.permissions].sort().join(',');
-if (perms !== 'activeTab,scripting,storage') fail(`unexpected permissions: ${perms}`);
+if (perms !== 'activeTab,scripting,sidePanel,storage') fail(`unexpected permissions: ${perms}`);
+const panel = manifest.side_panel?.default_path;
+if (!panel || !existsSync(join(dist, panel))) fail(`side panel page missing: ${panel}`);
 if (!manifest.icons?.['128']) fail('missing 128px icon');
 
 // No source maps, no dev proxy URL baked into any bundle.

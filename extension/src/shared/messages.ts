@@ -47,6 +47,7 @@ export type HintLevel = z.infer<typeof HintLevelSchema>;
 
 export const DifficultySchema = z.enum(['easy', 'medium', 'hard']);
 export const PracticeModeSchema = z.enum(['practice', 'interview']);
+export const DisplaySchema = z.enum(['popup', 'side']);
 
 /** What the model is told about the problem so the hint strength fits. */
 export const ProblemContextSchema = z.strictObject({
@@ -157,6 +158,11 @@ export const MessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('setPracticeMode'), mode: PracticeModeSchema }),
   // Code mode: replies may include full code. Popup only: a page can never turn it on.
   z.strictObject({ type: z.literal('setAllowCode'), allowed: z.boolean() }),
+  z.strictObject({
+    type: z.literal('setWaitMinutes'),
+    minutes: z.number().int().min(1).max(120).nullable(),
+  }),
+  z.strictObject({ type: z.literal('setDisplay'), display: DisplaySchema }),
   // popup names the host; content may only change its own tab's host
   z.strictObject({ type: z.literal('setAutoHints'), host: host.optional(), allowed: z.boolean() }),
   z.strictObject({ type: z.literal('resetLearning') }),
@@ -195,6 +201,8 @@ export const StatusSchema = z.strictObject({
   practiceMode: PracticeModeSchema,
   /** Code mode is on: replies may include full code. */
   allowCode: z.boolean(),
+  waitMinutes: z.number().int().min(1).max(120).nullable(),
+  display: DisplaySchema,
   blockedHosts: z.array(host).max(500),
   /** Hints show up on their own on this host (user opted in once). */
   autoHints: z.boolean(),
@@ -228,6 +236,8 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
   setSensitivity: ['popup'],
   setPracticeMode: ['popup'],
   setAllowCode: ['popup'],
+  setWaitMinutes: ['popup'],
+  setDisplay: ['popup'],
   setAutoHints: ['popup', 'content'],
   resetLearning: ['popup'],
   getLastSent: ['popup'],
@@ -248,7 +258,38 @@ export const TabMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('askNow') }),
   // "Chat with Clippy" in the popup: opens the chat card on a coding page.
   z.strictObject({ type: z.literal('openChat') }),
+  // The side panel's own chat: the page re-reads the code, asks the helper, and hands the answer back.
+  z.strictObject({
+    type: z.literal('chatTurn'),
+    messages: z.array(ChatTurnSchema).min(1).max(MAX_CHAT_TURNS),
+  }),
+  // The side panel's own hint: same request as the hint card, answered back to the panel.
+  z.strictObject({
+    type: z.literal('hintTurn'),
+    level: HintLevelSchema,
+    previous: z.array(z.string().min(1).max(600)).max(2).optional(),
+  }),
+  // "Got it", "Not helpful" and the like, pressed in the panel.
+  z.strictObject({ type: z.literal('hintFeedback'), action: FeedbackActionSchema }),
 ]);
+
+/** Reply to hintTurn: the hint, or why there is none. */
+export const HintTurnResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), hint: HintResponseSchema }),
+  z.strictObject({ ok: z.literal(false), error: z.string().max(60) }),
+]);
+export type HintTurnResult = z.infer<typeof HintTurnResultSchema>;
+
+/** Reply to chatTurn: the answer (and its code, in code mode) or why there is none. */
+export const ChatTurnResultSchema = z.discriminatedUnion('ok', [
+  z.strictObject({
+    ok: z.literal(true),
+    reply: z.string().min(1).max(MAX_CHAT_REPLY_CHARS),
+    code: z.string().max(MAX_RESPONSE_CODE_CHARS).optional(),
+  }),
+  z.strictObject({ ok: z.literal(false), error: z.string().max(60) }),
+]);
+export type ChatTurnResult = z.infer<typeof ChatTurnResultSchema>;
 
 /** Reply to askNow. A hint still needs the site's opt-in, and off/snooze/suppression still win. */
 export const AskNowResultSchema = z.discriminatedUnion('ok', [
@@ -265,6 +306,8 @@ export type OpenChatResult = AskNowResult;
 
 export const TabStateSchema = z.strictObject({
   pageType: PageTypeSchema,
+  /** Where the page is (no query or hash). The side panel can't always read a tab's address itself. */
+  href: z.string().max(2000).optional(),
   watching: z.boolean(),
   reason: z.enum(['off', 'snoozed', 'suppressed']).nullable(),
   score: z.number(),

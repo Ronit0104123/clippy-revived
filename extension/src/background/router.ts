@@ -113,6 +113,10 @@ export async function handleMessage(
       return save({ ...prefs, practiceMode: msg.mode });
     case 'setAllowCode':
       return save({ ...prefs, allowCode: msg.allowed });
+    case 'setWaitMinutes':
+      return save({ ...prefs, waitMinutes: msg.minutes });
+    case 'setDisplay':
+      return save({ ...prefs, display: msg.display });
     case 'setAutoHints':
       if (!host) return fail('no host');
       return save(setAutoHints(prefs, host, msg.allowed));

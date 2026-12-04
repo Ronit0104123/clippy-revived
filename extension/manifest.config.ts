@@ -19,7 +19,7 @@ export default defineManifest(({ mode }) => ({
     'Notices when you are stuck on a LeetCode problem or a YouTube video and shows a hint. Asks once per site before sending anything.',
   version: pkg.version,
   incognito: 'not_allowed',
-  permissions: ['activeTab', 'storage', 'scripting'],
+  permissions: ['activeTab', 'storage', 'scripting', 'sidePanel'],
   content_security_policy: {
     extension_pages: "script-src 'self'; object-src 'self'; base-uri 'none'",
   },
@@ -30,6 +30,8 @@ export default defineManifest(({ mode }) => ({
     default_title: 'Clippy, Revived',
     default_icon: ICONS,
   },
+  // The panel the user can choose instead of the popup (Settings → Open Clippy as).
+  side_panel: { default_path: 'src/popup/side.html' },
   content_scripts: [
     {
       // Lets the extension read the whole file from Monaco, which only draws the lines in view.

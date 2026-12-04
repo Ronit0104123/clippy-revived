@@ -33,6 +33,9 @@ describe('MessageSchema', () => {
     { type: 'feedback', action: 'snooze', pageType: 'coding' },
     { type: 'setSuppressed', host: 'a.com', suppressed: true },
     { type: 'setAllowCode', allowed: true },
+    { type: 'setWaitMinutes', minutes: 10 },
+    { type: 'setWaitMinutes', minutes: null },
+    { type: 'setDisplay', display: 'side' },
   ])('accepts $type', (msg) => {
     expect(MessageSchema.safeParse(msg).success).toBe(true);
   });
@@ -123,6 +126,16 @@ describe('HintRequestSchema', () => {
     for (const allowed of ['true', 1, undefined])
       expect(MessageSchema.safeParse({ type: 'setAllowCode', allowed }).success).toBe(false);
     expect(MessageSchema.safeParse({ type: 'setAllowCode' }).success).toBe(false);
+  });
+
+  it('setWaitMinutes needs a whole number from 1 to 120, or null', () => {
+    for (const minutes of [0, 121, 1.5, '5', undefined, NaN])
+      expect(MessageSchema.safeParse({ type: 'setWaitMinutes', minutes }).success).toBe(false);
+  });
+
+  it('setDisplay only knows popup and side', () => {
+    for (const display of ['tab', '', 1, undefined])
+      expect(MessageSchema.safeParse({ type: 'setDisplay', display }).success).toBe(false);
   });
 
   it('rejects empty context', () => {
@@ -244,5 +257,58 @@ describe('ChatResponseSchema', () => {
     const { TabMessageSchema } = await import('./messages');
     expect(TabMessageSchema.safeParse({ type: 'openChat' }).success).toBe(true);
     expect(TabMessageSchema.safeParse({ type: 'openChat', extra: 1 }).success).toBe(false);
+  });
+});
+
+describe('chatTurn (side panel chat)', () => {
+  it('is a tab message with the conversation so far', async () => {
+    const { TabMessageSchema, ChatTurnResultSchema } = await import('./messages');
+    const ok = { type: 'chatTurn', messages: [{ role: 'user', text: 'hi' }] };
+    expect(TabMessageSchema.safeParse(ok).success).toBe(true);
+    for (const bad of [
+      { type: 'chatTurn' },
+      { type: 'chatTurn', messages: [] },
+      { type: 'chatTurn', messages: [{ role: 'system', text: 'hi' }] },
+      { type: 'chatTurn', messages: Array(11).fill({ role: 'user', text: 'hi' }) },
+      { ...ok, extra: 1 },
+    ])
+      expect(TabMessageSchema.safeParse(bad).success).toBe(false);
+    expect(ChatTurnResultSchema.safeParse({ ok: true, reply: 'x', code: 'y' }).success).toBe(true);
+    expect(ChatTurnResultSchema.safeParse({ ok: false, error: 'network' }).success).toBe(true);
+    expect(ChatTurnResultSchema.safeParse({ ok: true, reply: '' }).success).toBe(false);
+  });
+
+  it('is never something a page can send to the background', async () => {
+    const { MessageSchema } = await import('./messages');
+    expect(
+      MessageSchema.safeParse({ type: 'chatTurn', messages: [{ role: 'user', text: 'hi' }] })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe('hintTurn and hintFeedback (side panel hint)', () => {
+  it('are tab messages with a level and the earlier hints, or a feedback action', async () => {
+    const { TabMessageSchema, HintTurnResultSchema, MessageSchema } = await import('./messages');
+    for (const ok of [
+      { type: 'hintTurn', level: 1 },
+      { type: 'hintTurn', level: 3, previous: ['a', 'b'] },
+      { type: 'hintFeedback', action: 'helpful' },
+    ])
+      expect(TabMessageSchema.safeParse(ok).success).toBe(true);
+    for (const bad of [
+      { type: 'hintTurn' },
+      { type: 'hintTurn', level: 4 },
+      { type: 'hintTurn', level: 1, previous: ['a', 'b', 'c'] },
+      { type: 'hintTurn', level: 1, extra: 1 },
+      { type: 'hintFeedback', action: 'deleteAll' },
+    ])
+      expect(TabMessageSchema.safeParse(bad).success).toBe(false);
+    const hint = { hint: 'Look at line 3.', steps: ['a', 'b'] };
+    expect(HintTurnResultSchema.safeParse({ ok: true, hint }).success).toBe(true);
+    expect(HintTurnResultSchema.safeParse({ ok: false, error: 'network' }).success).toBe(true);
+    expect(HintTurnResultSchema.safeParse({ ok: true, hint: { hint: '' } }).success).toBe(false);
+    // Never something a page can send to the background.
+    expect(MessageSchema.safeParse({ type: 'hintTurn', level: 1 }).success).toBe(false);
   });
 });

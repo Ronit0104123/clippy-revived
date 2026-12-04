@@ -23,6 +23,8 @@ describe('parsePrefs', () => {
       practiceMode: 'practice',
       autoHosts: [],
       allowCode: false,
+      waitMinutes: null,
+      display: 'popup',
     });
   });
 
@@ -52,6 +54,38 @@ describe('parsePrefs', () => {
     it('shows up in the status the popup and page get', () => {
       expect(statusFor(DEFAULT_PREFS, host, 0).allowCode).toBe(false);
       expect(statusFor({ ...DEFAULT_PREFS, allowCode: true }, host, 0).allowCode).toBe(true);
+    });
+  });
+
+  describe('waitMinutes and display', () => {
+    it('are Automatic and popup for prefs stored before the settings existed', () => {
+      expect(parsePrefs({ enabled: true })).toMatchObject({ waitMinutes: null, display: 'popup' });
+    });
+
+    it('keep good values and fall back on corrupt ones without touching the rest', () => {
+      expect(parsePrefs({ waitMinutes: 10, display: 'side' })).toMatchObject({
+        waitMinutes: 10,
+        display: 'side',
+      });
+      for (const bad of [0, 500, 1.5, '5', -3]) {
+        expect(parsePrefs({ waitMinutes: bad, enabled: false })).toMatchObject({
+          waitMinutes: null,
+          enabled: false,
+        });
+      }
+      expect(parsePrefs({ display: 'bogus', enabled: false })).toMatchObject({
+        display: 'popup',
+        enabled: false,
+      });
+    });
+
+    it('show up in the status the popup and page get', () => {
+      const p = { ...DEFAULT_PREFS, waitMinutes: 15, display: 'side' as const };
+      expect(statusFor(p, host, 0)).toMatchObject({ waitMinutes: 15, display: 'side' });
+      expect(statusFor(DEFAULT_PREFS, host, 0)).toMatchObject({
+        waitMinutes: null,
+        display: 'popup',
+      });
     });
   });
 

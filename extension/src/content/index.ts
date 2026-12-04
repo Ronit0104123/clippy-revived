@@ -7,6 +7,8 @@ import type { Signal } from '../core/signals';
 import { localTip } from '../core/tips';
 import {
   type AskNowResult,
+  type ChatTurn,
+  type HintLevel,
   type OpenChatResult,
   type PageType,
   type Status,
@@ -21,7 +23,14 @@ import { createProblemTracker, pruneStaleProgress, type ProblemTracker } from '.
 import { probeDom } from './probes';
 import { createSpotlight, SPOTLIGHT_CSS } from './spotlight';
 import { createVideoTracker, type VideoTracker } from './video';
-import { createWidget, WIDGET_CSS } from './widget';
+import {
+  type ChatCall,
+  type ChatReq,
+  createWidget,
+  type HintCall,
+  type HintReq,
+  WIDGET_CSS,
+} from './widget';
 
 // Orchestrator: collectors → detector → widget. One instance per tab.
 // Page text is read only when Clippy is about to help: to show the one-time
@@ -80,13 +89,21 @@ async function main() {
     }
   };
 
-  const applyScale = () => status && detector.setScale(effectiveScale(status, pageType));
+  /** Minutes the user chose to wait before being offered help, in ms; null = from difficulty. */
+  const chosenWaitMs = () => (status?.waitMinutes ? status.waitMinutes * 60_000 : null);
+  const budget = () => chosenWaitMs() ?? problem?.budget(mode()) ?? 0;
+
+  const applySettings = () => {
+    if (!status) return;
+    detector.setScale(effectiveScale(status, pageType));
+    detector.setWait(chosenWaitMs());
+  };
 
   const setup = async (type: PageType) => {
     collectors?.stop();
     pageType = type;
     detector = createDetector(type);
-    applyScale();
+    applySettings();
     recent.length = 0;
     const slug = type === 'coding' ? problemSlug(location.href) : null;
     problem = slug ? await createProblemTracker(slug) : null;
@@ -101,6 +118,77 @@ async function main() {
   document.documentElement.append(host);
 
   const spotlight = createSpotlight(root);
+  async function hintCall({
+    level,
+    contextText,
+    code,
+    language,
+    runResult,
+    previous,
+  }: HintReq): Promise<HintCall> {
+    const p = problem?.get();
+    const r = await send({
+      type: 'hintRequest',
+      payload: {
+        host: location.hostname,
+        pageType,
+        contextText,
+        ...(code ? { code } : {}),
+        ...(code && language ? { language } : {}),
+        ...(runResult ? { runResult } : {}),
+        level,
+        ...(p
+          ? {
+              problem: {
+                difficulty: p.difficulty,
+                minutes: Math.floor(p.activeMs / 60_000),
+                failedRuns: p.failedRuns,
+                practiceMode: mode(),
+              },
+            }
+          : {}),
+        ...(previous?.length ? { previous } : {}),
+      },
+    });
+    if (r.ok && r.hint) return { ok: true, hint: r.hint };
+    return { ok: false, error: r.ok ? 'bad_response' : r.error };
+  }
+
+  async function chatCall({
+    messages,
+    contextText,
+    code,
+    language,
+    runResult,
+  }: ChatReq): Promise<ChatCall> {
+    const p = problem?.get();
+    const r = await send({
+      type: 'chatRequest',
+      payload: {
+        host: location.hostname,
+        pageType: 'coding',
+        contextText,
+        ...(code ? { code } : {}),
+        ...(code && language ? { language } : {}),
+        ...(runResult ? { runResult } : {}),
+        ...(p
+          ? {
+              problem: {
+                difficulty: p.difficulty,
+                minutes: Math.floor(p.activeMs / 60_000),
+                failedRuns: p.failedRuns,
+                practiceMode: mode(),
+              },
+            }
+          : {}),
+        messages,
+      },
+    });
+    if (r.ok && r.chat)
+      return { ok: true, reply: r.chat.reply, ...(r.chat.code ? { code: r.chat.code } : {}) };
+    return { ok: false, error: r.ok ? 'bad_response' : r.error };
+  }
+
   const widget = createWidget(root, {
     spot: (s) => spotlight.show(pageType === 'coding' ? s : null),
     onAsk: () => askNow(),
@@ -108,67 +196,13 @@ async function main() {
     onFeedback: (action) => void send({ type: 'feedback', action, pageType }).then(refreshStatus),
     getPreview: () =>
       video ? buildVideoContext(video.info()) : extractContext(document, pageType),
-    chat: async ({ messages, contextText, code, language, runResult }) => {
-      const p = problem?.get();
-      const r = await send({
-        type: 'chatRequest',
-        payload: {
-          host: location.hostname,
-          pageType: 'coding',
-          contextText,
-          ...(code ? { code } : {}),
-          ...(code && language ? { language } : {}),
-          ...(runResult ? { runResult } : {}),
-          ...(p
-            ? {
-                problem: {
-                  difficulty: p.difficulty,
-                  minutes: Math.floor(p.activeMs / 60_000),
-                  failedRuns: p.failedRuns,
-                  practiceMode: mode(),
-                },
-              }
-            : {}),
-          messages,
-        },
-      });
-      if (r.ok && r.chat)
-        return { ok: true, reply: r.chat.reply, ...(r.chat.code ? { code: r.chat.code } : {}) };
-      return { ok: false, error: r.ok ? 'bad_response' : r.error };
-    },
+    chat: chatCall,
     allow: async () => {
       const r = await send({ type: 'setAutoHints', allowed: true });
       if (r.ok && r.status) status = r.status;
       return r.ok;
     },
-    request: async ({ level, contextText, code, language, runResult, previous }) => {
-      const p = problem?.get();
-      const r = await send({
-        type: 'hintRequest',
-        payload: {
-          host: location.hostname,
-          pageType,
-          contextText,
-          ...(code ? { code } : {}),
-          ...(code && language ? { language } : {}),
-          ...(runResult ? { runResult } : {}),
-          level,
-          ...(p
-            ? {
-                problem: {
-                  difficulty: p.difficulty,
-                  minutes: Math.floor(p.activeMs / 60_000),
-                  failedRuns: p.failedRuns,
-                  practiceMode: mode(),
-                },
-              }
-            : {}),
-          ...(previous?.length ? { previous } : {}),
-        },
-      });
-      if (r.ok && r.hint) return { ok: true, hint: r.hint };
-      return { ok: false, error: r.ok ? 'bad_response' : r.error };
-    },
+    request: hintCall,
   });
 
   const consentInfo = () => ({
@@ -239,6 +273,52 @@ async function main() {
     return { ok: true };
   }
 
+  /**
+   * One message from the side panel's chat. Same rules as the chat card: off, snooze and the
+   * per-site switch win, and the site must be turned on. The code is read again every time.
+   */
+  async function chatForPanel(messages: ChatTurn[]): Promise<ChatCall> {
+    if (reason()) return { ok: false, error: 'not allowed' };
+    if (pageType !== 'coding') return { ok: false, error: 'bad_response' };
+    if (!status?.autoHints) return { ok: false, error: 'no_consent' };
+    const ex = extractContext(document, pageType);
+    return chatCall({
+      messages,
+      contextText: ex.text,
+      ...(ex.code ? { code: ex.code } : {}),
+      ...(ex.code && ex.language ? { language: ex.language } : {}),
+      ...(ex.runResult ? { runResult: ex.runResult } : {}),
+    });
+  }
+
+  /**
+   * One hint for the side panel. Same rules as the hint card: off, snooze and the per-site switch
+   * win, and the site must be turned on. The page is read again, and what it points at lights up.
+   */
+  async function hintForPanel(level: HintLevel, previous: string[]): Promise<HintCall> {
+    if (reason()) return { ok: false, error: 'not allowed' };
+    if (!status?.autoHints) return { ok: false, error: 'no_consent' };
+    const ex = video ? buildVideoContext(video.info()) : extractContext(document, pageType);
+    const res = await hintCall({
+      level,
+      contextText: ex.text,
+      ...(ex.code ? { code: ex.code } : {}),
+      ...(ex.code && ex.language ? { language: ex.language } : {}),
+      ...(ex.runResult ? { runResult: ex.runResult } : {}),
+      ...(previous.length ? { previous } : {}),
+    });
+    if (res.ok) {
+      detector.markPrompted(Date.now()); // they have their hint, so no second prompt right behind it
+      const line = res.hint.line ?? Number(/\bline (\d{1,4})\b/i.exec(res.hint.hint)?.[1] ?? 0);
+      spotlight.show(
+        pageType === 'coding'
+          ? { ...(line ? { line } : {}), ...(res.hint.quote ? { quote: res.hint.quote } : {}) }
+          : null,
+      );
+    }
+    return res;
+  }
+
   const renderHud = createHud(root, {
     forcePrompt: () => suggest(detector.evaluate(Date.now()).score.evidence, false),
     reset: () => {
@@ -251,7 +331,7 @@ async function main() {
     const r = await send({ type: 'getStatus' });
     if (r.ok && r.status) {
       status = r.status;
-      applyScale();
+      applySettings();
     }
   }
 
@@ -276,10 +356,25 @@ async function main() {
       sendResponse(openChat());
       return false;
     }
+    if (msg.data.type === 'hintTurn') {
+      void hintForPanel(msg.data.level, msg.data.previous ?? []).then(sendResponse);
+      return true;
+    }
+    if (msg.data.type === 'hintFeedback') {
+      const { action } = msg.data;
+      void send({ type: 'feedback', action, pageType }).then(refreshStatus);
+      sendResponse({ ok: true });
+      return false;
+    }
+    if (msg.data.type === 'chatTurn') {
+      void chatForPanel(msg.data.messages).then(sendResponse);
+      return true; // the answer comes later
+    }
     const ev = detector.evaluate(Date.now());
     const p = problem?.get();
     const state: TabState = {
       pageType,
+      href: location.origin + location.pathname,
       watching: reason() === null,
       reason: reason(),
       score: ev.score.score,
@@ -292,7 +387,7 @@ async function main() {
             slug: p.slug,
             difficulty: p.difficulty,
             activeMs: p.activeMs,
-            budgetMs: problem?.budget(mode()) ?? 0,
+            budgetMs: budget(),
             failedRuns: p.failedRuns,
             solved: p.solved,
           }
@@ -339,7 +434,7 @@ async function main() {
         document.visibilityState === 'visible',
         collectors.lastActivity(),
       );
-      emit({ kind: 'timeOnTask', ms: p.activeMs, budgetMs: problem.budget(mode()) });
+      emit({ kind: 'timeOnTask', ms: p.activeMs, budgetMs: budget() });
     }
 
     widget.setLauncher(!blocked && (pageType === 'coding' || pageType === 'video'));

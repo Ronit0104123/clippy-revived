@@ -93,5 +93,27 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
   return true; // async response
 });
 
-chrome.runtime.onInstalled.addListener(() => void renderBadge());
-chrome.runtime.onStartup.addListener(() => void renderBadge());
+// Where the toolbar icon opens Clippy. action.setPopup does not survive a restart, so this
+// runs at every start. With no popup set, a click on the icon opens the side panel instead.
+async function applyDisplay(): Promise<void> {
+  try {
+    if (!chrome.sidePanel) return;
+    const side = (await getPrefs()).display === 'side';
+    const popup = chrome.runtime.getManifest().action?.default_popup ?? '';
+    await chrome.action.setPopup({ popup: side ? '' : popup });
+    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: side });
+  } catch {
+    /* an older Chrome without the side panel keeps the popup */
+  }
+}
+
+function start(): void {
+  void renderBadge();
+  void applyDisplay();
+}
+start();
+chrome.runtime.onInstalled.addListener(start);
+chrome.runtime.onStartup.addListener(start);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && PREFS_KEY in changes) void applyDisplay();
+});

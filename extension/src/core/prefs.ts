@@ -7,6 +7,8 @@ export const SNOOZE_MS = 30 * 60_000;
 export const SCALE_MIN = 0.8;
 export const SCALE_MAX = 1.6;
 const MAX_HOSTS = 500;
+/** Choices for "wait before offering help", in minutes. null (Automatic) uses the difficulty. */
+export const WAIT_OPTIONS = [5, 10, 15, 20, 30] as const;
 
 const scale = z.number().min(SCALE_MIN).max(SCALE_MAX).catch(1);
 
@@ -24,6 +26,10 @@ export const PrefsSchema = z.object({
   autoHosts: z.array(z.string().min(1).max(253)).max(MAX_HOSTS).catch([]),
   /** Code mode: replies may include full code. Off unless the user turns it on. */
   allowCode: z.boolean().catch(false),
+  /** Active minutes on a problem before Clippy offers help. null = based on difficulty. */
+  waitMinutes: z.number().int().min(1).max(120).nullable().catch(null),
+  /** Where the toolbar icon opens Clippy. */
+  display: z.enum(['popup', 'side']).catch('popup'),
 });
 export type Prefs = z.infer<typeof PrefsSchema>;
 
@@ -44,6 +50,8 @@ export function statusFor(p: Prefs, host: string | undefined, now: number): Stat
     sensitivity: p.sensitivity,
     practiceMode: p.practiceMode,
     allowCode: p.allowCode,
+    waitMinutes: p.waitMinutes,
+    display: p.display,
     blockedHosts: [...p.suppressedHosts],
     autoHints: host !== undefined && p.autoHosts.includes(host),
     autoHosts: [...p.autoHosts],
