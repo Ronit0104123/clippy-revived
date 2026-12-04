@@ -4,3 +4,5 @@ build
 .wrangler
 package-lock.json
 *.webm
+# Google site verification file: must stay exactly as Google issued it
+landing/google5f0e51b5178b777b.html
