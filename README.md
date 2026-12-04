@@ -121,7 +121,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and 
 | `storage`   | On/off state, snooze timestamps, per-site suppression — all local     |
 | `scripting` | Inject the context extractor on sites the user opted in to            |
 
-| Content-script matches | `leetcode.com/problems/*`, `youtube.com/watch*` (and `localhost` for development) — detection must run before any click, which `activeTab` can't do |
+| Content-script matches | `leetcode.com/*`, `www.youtube.com/*` (and `localhost` for development). Detection must run before any click, which `activeTab` can't do. Both sites open a problem or video without loading a new page, so the script loads site-wide but only acts on `leetcode.com/problems/*` and `youtube.com/watch*` |
 
 No broad host permissions granted at install. No `tabs`, no history access. Incognito
 is disabled in the manifest.
