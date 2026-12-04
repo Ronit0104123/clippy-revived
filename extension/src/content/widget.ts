@@ -65,6 +65,9 @@ export type WidgetHandlers = {
   allow: () => Promise<boolean>;
 };
 
+/** A bit more than the background's gap between hint requests (HINT_COOLDOWN_MS). */
+const COOLDOWN_RETRY_MS = 4_200;
+
 export const LEVELS: Record<HintLevel, { name: string; next: string }> = {
   1: { name: 'Nudge', next: 'Show the approach' },
   2: { name: 'Approach', next: 'Walk me through it' },
@@ -609,7 +612,13 @@ export function createWidget(root: ShadowRoot | HTMLElement, h: WidgetHandlers) 
   async function run(req: HintReq, visible: boolean) {
     lastReq = req;
     if (visible) showLoading(req.level);
-    const res = await h.request(req);
+    let res = await h.request(req);
+    // Asked again within the background's few-second gap (say, "Try again" right after an
+    // error): wait it out once instead of showing an error about waiting.
+    if (!res.ok && res.error === 'cooldown') {
+      await new Promise((r) => setTimeout(r, COOLDOWN_RETRY_MS));
+      res = await h.request(req);
+    }
     if (res.ok) showHint(res.hint, req.level);
     else showError(res.error);
   }

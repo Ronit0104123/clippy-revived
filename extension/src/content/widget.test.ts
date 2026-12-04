@@ -820,6 +820,44 @@ describe('side button timer', () => {
   });
 });
 
+describe('asking again too soon', () => {
+  it('waits out the gap once instead of showing an error', async () => {
+    vi.useFakeTimers();
+    try {
+      const { w, request } = setup([
+        { ok: false, error: 'cooldown' },
+        { ok: true, hint: HINT },
+      ]);
+      const done = w.deliver([], true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(root.textContent).not.toContain('One moment');
+      await vi.advanceTimersByTimeAsync(4_200);
+      await done;
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(root.querySelector('[data-testid="hint"]')?.textContent).toBe(HINT.hint);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the message if the second try is refused too', async () => {
+    vi.useFakeTimers();
+    try {
+      const { w } = setup([
+        { ok: false, error: 'cooldown' },
+        { ok: false, error: 'cooldown' },
+      ]);
+      const done = w.deliver([], true);
+      await vi.advanceTimersByTimeAsync(4_200);
+      await done;
+      expect(title()).toBe('One moment');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('ready-made tip', () => {
   const TIP = {
     hint: "Line 3 doesn't look like code yet.",
