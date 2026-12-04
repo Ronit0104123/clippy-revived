@@ -3,6 +3,8 @@ import { createHandler, type Deps, type LogEntry } from './handler';
 import { buildChatMessages, buildMessages, defuse, pseudocodeAllowed } from './prompt';
 import { MAX_CODE_CHARS, MAX_CONTEXT_CHARS, MAX_RUN_RESULT_CHARS } from './schema';
 import {
+  FALLBACK_BUDGET_MS,
+  FallbackProvider,
   GeminiProvider,
   limitFences,
   normalise,
@@ -514,10 +516,97 @@ describe('provider router', () => {
   const openAiOk = () =>
     Response.json({ choices: [{ message: { content: JSON.stringify(good) } }] });
 
-  it('uses Gemini when its key is set, even when OpenAI is set too', () => {
-    const s = selectProvider({ GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o' });
+  it('uses Gemini alone when only its key is set and the backup model is off', () => {
+    const s = selectProvider({ GEMINI_API_KEY: 'g', GEMINI_FALLBACK_MODEL: 'none' });
     expect(s?.name).toBe('gemini');
+    expect(s?.fallback).toBeUndefined();
     expect(s?.provider).toBeInstanceOf(GeminiProvider);
+  });
+
+  it('with both keys, two Gemini models go first and OpenAI stands behind them', () => {
+    const s = selectProvider({ GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o' });
+    expect(s).toMatchObject({ name: 'gemini', fallback: 'openai' });
+    expect(s?.provider).toBeInstanceOf(FallbackProvider);
+  });
+
+  it('asks Gemini Flash, then the backup Gemini model, then OpenAI, stopping at the first answer', async () => {
+    const calls: string[] = [];
+    const failing = new Set<string>();
+    const fetchFn = vi.fn(async (u: unknown) => {
+      const url = String(u);
+      const who = url.includes('openai') ? 'openai' : (/models\/([^:]+):/.exec(url)?.[1] ?? '?');
+      calls.push(who);
+      if (failing.has(who)) return new Response('quota', { status: 429 });
+      return who === 'openai' ? openAiOk() : geminiOk();
+    });
+    const s = selectProvider(
+      { GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o' },
+      fetchFn as unknown as typeof fetch,
+    );
+    const run = async () => {
+      calls.length = 0;
+      expect(await s?.provider.hint(req)).toEqual(good);
+      return [...calls];
+    };
+    expect(await run()).toEqual(['gemini-flash-latest']);
+    failing.add('gemini-flash-latest');
+    expect(await run()).toEqual(['gemini-flash-latest', 'gemini-flash-lite-latest']);
+    failing.add('gemini-flash-lite-latest');
+    expect(await run()).toEqual(['gemini-flash-latest', 'gemini-flash-lite-latest', 'openai']);
+  });
+
+  it('GEMINI_FALLBACK_MODEL picks the backup model', async () => {
+    const urls: string[] = [];
+    const fetchFn = vi.fn(async (u: unknown) => {
+      urls.push(String(u));
+      return urls.length === 1 ? new Response('down', { status: 503 }) : geminiOk();
+    });
+    const s = selectProvider(
+      { GEMINI_API_KEY: 'g', GEMINI_FALLBACK_MODEL: 'gemini-2.9-flash' },
+      fetchFn as unknown as typeof fetch,
+    );
+    await s?.provider.hint(req);
+    expect(urls[1]).toContain('/models/gemini-2.9-flash:generateContent');
+  });
+
+  it('does not fall back when the first try already used up the time', async () => {
+    let t = 0;
+    const slow = {
+      hint: async () => {
+        t += FALLBACK_BUDGET_MS + 1;
+        throw new ProviderError('upstream timeout', 504);
+      },
+      chat: noChat,
+    };
+    const second = { hint: vi.fn(async () => good), chat: noChat };
+    const p = new FallbackProvider([slow, second], () => t);
+    await expect(p.hint(req)).rejects.toThrow('upstream timeout');
+    expect(second.hint).not.toHaveBeenCalled();
+  });
+
+  it("when every provider fails, the error is the last one's", async () => {
+    const fail = (status: number) => ({
+      hint: async () => {
+        throw new ProviderError('x', status);
+      },
+      chat: noChat,
+    });
+    await expect(
+      new FallbackProvider([fail(500), fail(503), fail(429)]).hint(req),
+    ).rejects.toMatchObject({ status: 429 });
+  });
+
+  it('chat falls back too', async () => {
+    const first = {
+      hint: async () => good,
+      chat: vi.fn(async () => Promise.reject(new Error('x'))),
+    };
+    const second = { hint: async () => good, chat: vi.fn(noChat) };
+    await new FallbackProvider([first, second]).chat({
+      contextText: 'x',
+      messages: [{ role: 'user', text: 'hi' }],
+    } as Parameters<LLMProvider['chat']>[0]);
+    expect(second.chat).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to OpenAI when there is no Gemini key', () => {
@@ -567,6 +656,10 @@ describe('provider router', () => {
       new Request('https://p.dev/health'),
     );
     expect(await res.json()).toEqual({ ok: true, configured: true, provider: 'gemini' });
+    const both = await createHandler(deps({ providerName: 'gemini', fallbackName: 'openai' }))(
+      new Request('https://p.dev/health'),
+    );
+    expect(await both.json()).toMatchObject({ provider: 'gemini', fallback: 'openai' });
   });
 });
 

@@ -31,6 +31,12 @@ export class ProviderError extends Error {
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 /** Stable alias that follows the newest Flash model. Pin a version with GEMINI_MODEL. */
 export const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
+/**
+ * Asked when the first Gemini model fails. Gemini counts its limits per model, so a second model
+ * still has its own allowance when the first has used up its day. Set GEMINI_FALLBACK_MODEL to
+ * change it, or to "none" to skip straight to OpenAI.
+ */
+export const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-flash-lite-latest';
 /** Below the extension's 20 s timeout, so the user gets our error, not a hang. */
 export const UPSTREAM_TIMEOUT_MS = 15_000;
 
@@ -380,10 +386,53 @@ export class OpenAIProvider implements LLMProvider {
 
 export type ProviderName = 'gemini' | 'openai';
 
+/** Only fall back while there is still time: the extension gives up after 20 s. */
+export const FALLBACK_BUDGET_MS = 8_000;
+
+/**
+ * Tries each provider in turn: when one fails for any reason (quota, outage, timeout, a reply
+ * that doesn't parse), the next is asked the same thing. Nothing about the request is logged.
+ */
+export class FallbackProvider implements LLMProvider {
+  constructor(
+    private readonly chain: LLMProvider[],
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  private async either<T>(call: (p: LLMProvider) => Promise<T>): Promise<T> {
+    const start = this.now();
+    let last: unknown;
+    for (const [i, p] of this.chain.entries()) {
+      if (i > 0) {
+        // Only while there is still time: the extension gives up after 20 s.
+        if (this.now() - start > FALLBACK_BUDGET_MS) break;
+        const status = last instanceof ProviderError ? last.status : 'error';
+        console.warn(`provider ${i} failed (${status}), trying provider ${i + 1}`);
+      }
+      try {
+        return await call(p);
+      } catch (e) {
+        last = e;
+      }
+    }
+    throw last;
+  }
+
+  hint(req: ProxyRequest): Promise<HintResponse> {
+    return this.either((p) => p.hint(req));
+  }
+
+  chat(req: ChatRequest): Promise<ChatResponse> {
+    return this.either((p) => p.chat(req));
+  }
+}
+
 /** What the router reads from the environment. Blank values count as unset. */
 export type ProviderEnv = {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  /** Second Gemini model, tried when the first fails. "none" turns it off. */
+  GEMINI_FALLBACK_MODEL?: string;
   OPENAI_API_KEY?: string;
   OPENAI_MODEL?: string;
   /** Older name for OPENAI_MODEL, still read so existing .dev.vars files keep working. */
@@ -391,20 +440,31 @@ export type ProviderEnv = {
 };
 
 /**
- * The router: Gemini when its key is set, otherwise OpenAI when its key is set,
- * otherwise null (the handler then answers 503 not_configured).
+ * The router: Gemini when its key is set, otherwise OpenAI when its key is set, otherwise null
+ * (the handler then answers 503 not_configured). With a Gemini key, a second Gemini model stands
+ * behind the first, and OpenAI behind both when its key is set too.
  */
 export function selectProvider(
   env: ProviderEnv,
   fetchFn?: typeof fetch,
-): { name: ProviderName; provider: LLMProvider } | null {
+): { name: ProviderName; fallback?: ProviderName; provider: LLMProvider } | null {
+  const openai = env.OPENAI_API_KEY
+    ? new OpenAIProvider(
+        env.OPENAI_API_KEY,
+        env.OPENAI_MODEL || env.MODEL || DEFAULT_OPENAI_MODEL,
+        fetchFn,
+      )
+    : null;
   if (env.GEMINI_API_KEY) {
     const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-    return { name: 'gemini', provider: new GeminiProvider(env.GEMINI_API_KEY, model, fetchFn) };
+    const backup = env.GEMINI_FALLBACK_MODEL || DEFAULT_GEMINI_FALLBACK_MODEL;
+    const chain: LLMProvider[] = [new GeminiProvider(env.GEMINI_API_KEY, model, fetchFn)];
+    if (backup !== 'none' && backup !== model)
+      chain.push(new GeminiProvider(env.GEMINI_API_KEY, backup, fetchFn));
+    if (openai) chain.push(openai);
+    const provider = chain.length > 1 ? new FallbackProvider(chain) : chain[0]!;
+    return { name: 'gemini', ...(openai ? { fallback: 'openai' as const } : {}), provider };
   }
-  if (env.OPENAI_API_KEY) {
-    const model = env.OPENAI_MODEL || env.MODEL || DEFAULT_OPENAI_MODEL;
-    return { name: 'openai', provider: new OpenAIProvider(env.OPENAI_API_KEY, model, fetchFn) };
-  }
+  if (openai) return { name: 'openai', provider: openai };
   return null;
 }

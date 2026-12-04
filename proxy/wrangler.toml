@@ -5,7 +5,10 @@ compatibility_date = "2025-09-01"
 # Secrets (never in this file):
 #   local:  proxy/.dev.vars  -> GEMINI_API_KEY=..., optional GEMINI_MODEL=...
 #   deploy: npx wrangler secret put GEMINI_API_KEY ; npx wrangler secret put GEMINI_MODEL (optional)
-#   fallback (only when GEMINI_API_KEY is empty): OPENAI_API_KEY, optional OPENAI_MODEL
+#   backup Gemini model, tried when the first fails: GEMINI_FALLBACK_MODEL (optional,
+#            default gemini-flash-lite-latest; "none" turns it off)
+#   fallback (answers when Gemini fails, or alone without a Gemini key): OPENAI_API_KEY,
+#            optional OPENAI_MODEL
 #   required:  npx wrangler secret put ALLOWED_EXTENSION_IDS   (comma-separated extension IDs;
 #              the deployed proxy refuses every hint until this is set)
 

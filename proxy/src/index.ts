@@ -8,7 +8,9 @@ export interface Env {
   GEMINI_API_KEY?: string;
   /** Optional model id, e.g. a pinned version from ai.google.dev/gemini-api/docs/models. */
   GEMINI_MODEL?: string;
-  /** OpenAI key, used only when GEMINI_API_KEY is not set. */
+  /** Second Gemini model, tried when the first fails (default gemini-flash-lite-latest). */
+  GEMINI_FALLBACK_MODEL?: string;
+  /** OpenAI key: answers when Gemini fails, or on its own when GEMINI_API_KEY is not set. */
   OPENAI_API_KEY?: string;
   /** OpenAI model id. */
   OPENAI_MODEL?: string;
@@ -36,11 +38,12 @@ export { DailyCounter } from './daily';
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    // Router: Gemini if its key is set, else OpenAI if its key is set, else not configured.
+    // Router: Gemini first when its key is set, with OpenAI behind it when that key is set too.
     const selected = selectProvider(env);
     return createHandler({
       provider: selected?.provider ?? null,
       providerName: selected?.name,
+      fallbackName: selected?.fallback,
       now: Date.now,
       limiter: env.RATE_LIMITER ? bindingLimiter(env.RATE_LIMITER) : fallbackLimiter,
       chatLimiter: env.CHAT_RATE_LIMITER

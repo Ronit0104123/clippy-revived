@@ -23,6 +23,8 @@ export type Deps = {
   provider: LLMProvider | null;
   /** Which vendor the router picked. /health shows the name only, never the key. */
   providerName?: ProviderName;
+  /** Which vendor answers when the first one fails, if any. */
+  fallbackName?: ProviderName;
   now: () => number;
   /** Per-IP limiter for /hint (the Workers binding in production). */
   limiter: Limiter;
@@ -111,6 +113,7 @@ export function createHandler(deps: Deps) {
         ok: true,
         configured: ready,
         ...(deps.providerName ? { provider: deps.providerName } : {}),
+        ...(deps.fallbackName ? { fallback: deps.fallbackName } : {}),
       });
     const route = req.method === 'POST' ? ROUTES[url.pathname as keyof typeof ROUTES] : undefined;
     if (!route) return json(404, { error: 'not_found' });
