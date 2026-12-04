@@ -860,6 +860,7 @@ describe('ready-made tip', () => {
       consent: () => null,
       getPreview: () => ({ text: CTX, code: CODE, truncated: false, redactions: 0 }),
       request,
+      chat: vi.fn(),
       allow: async () => true,
     });
     const ok = document.createElement('span');
