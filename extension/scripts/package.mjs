@@ -36,6 +36,7 @@ for (const f of files.filter((f) => f.endsWith('.js'))) {
   if (js.includes('__vite__mapDeps')) fail(`page preload code in ${f}`);
 }
 
-const out = `clippy-revived-${manifest.version}.zip`;
+// A build with a key is for loading unpacked; the store refuses it, so name it apart.
+const out = `clippy-revived-${manifest.version}${manifest.key ? '-unpacked' : ''}.zip`;
 execFileSync('zip', ['-qr', join('..', out), '.'], { cwd: dist });
 console.log(`packed ${out} (${files.length} files, v${manifest.version})`);

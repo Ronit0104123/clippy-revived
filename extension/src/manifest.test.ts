@@ -44,4 +44,9 @@ describe('manifest', () => {
   it('asks for no host access of its own', () => {
     expect(manifest.host_permissions ?? []).toEqual([]);
   });
+
+  it('carries no key unless EXTENSION_KEY is set, so the store zip uploads', () => {
+    expect(process.env.EXTENSION_KEY).toBeUndefined();
+    expect(manifest).not.toHaveProperty('key');
+  });
 });

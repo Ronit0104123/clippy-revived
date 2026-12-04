@@ -12,9 +12,15 @@ const ICONS = {
 // Permissions are deliberately minimal — see README "Permissions justification"
 // and .kiro/steering/security.md before changing anything here.
 
+// The store item's public key (Developer Dashboard → Package → View public key). Set it only for
+// the zip people load unpacked: it gives that copy the store ID, which the proxy allows. The store
+// rejects uploads that carry a key, so the store zip is built without it.
+const KEY = process.env.EXTENSION_KEY?.trim();
+
 export default defineManifest(({ mode }) => ({
   manifest_version: 3,
   name: 'Clippy, Revived',
+  ...(KEY ? { key: KEY } : {}),
   description:
     'Notices when you are stuck on a LeetCode problem or a YouTube video and shows a hint. Asks once per site before sending anything.',
   version: pkg.version,
