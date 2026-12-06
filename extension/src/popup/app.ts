@@ -43,6 +43,8 @@ export type PopupApi = {
   /** "Got it", "Not helpful" and the like, passed on to the page. */
   hintFeedback?: (tabId: number, action: FeedbackAction) => Promise<void>;
   reloadTab: (tabId: number) => Promise<void>;
+  /** Open the mistake notes page in a tab. */
+  openNotes?: () => void;
   /** Add Clippy to a tab that has none yet. False if Chrome refused. */
   startTab: (tabId: number) => Promise<boolean>;
   now: () => number;
@@ -1034,6 +1036,33 @@ export function mountPopup(container: HTMLElement, api: PopupApi) {
         'display-label',
       ),
       ...(onYouTube ? [] : leetcode),
+      section(
+        'Mistake notes',
+        [
+          item(
+            'Keep mistake notes',
+            toggle({
+              id: 'notes-toggle',
+              label: 'Keep mistake notes',
+              checked: s.notes,
+              onChange: (v) => void act({ type: 'setNotes', on: v }),
+            }),
+            'Each LeetCode hint becomes a revision note, kept on this computer only.',
+          ),
+          api.openNotes
+            ? el(
+                'button',
+                {
+                  class: 'nav',
+                  attrs: { type: 'button', 'data-focus': 'notes' },
+                  on: { click: () => api.openNotes?.() },
+                },
+                [el('span', { text: 'Open notes' }), icon('chevron', 16)],
+              )
+            : null,
+        ],
+        'notes-label',
+      ),
       kind === 'builtin' && host
         ? section(null, [
             item(

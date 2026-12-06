@@ -25,6 +25,7 @@ import { send } from '../shared/send';
 import { adoptCss, el } from '../ui/dom';
 import { codeNow, startCollectors, type Collectors } from './collectors';
 import { createHud, HUD_CSS } from './hud';
+import { noteEntry, problemInfo, recordHint, recordSolved } from './notes';
 import { createProblemTracker, pruneStaleProgress, type ProblemTracker } from './problem';
 import { probeDom } from './probes';
 import { createSpotlight, SPOTLIGHT_CSS } from './spotlight';
@@ -119,7 +120,10 @@ async function main() {
     if (reason()) return; // off / snoozed / suppressed: collect nothing
     const now = Date.now();
     if (signal.kind === 'idle') lastIdleMs = signal.ms;
+    const wasSolved = problem?.get().solved ?? true;
     problem?.onSignal(signal);
+    // Accepted after a hint: the mistake note says it was solved.
+    if (problem && !wasSolved && problem.get().solved) recordSolved(problem.get().slug, now);
     video?.onSignal(signal);
     detector.push(signal, now);
     if (!['idle', 'dwell', 'edit', 'timeOnTask', 'offTrack'].includes(signal.kind)) {
@@ -190,7 +194,15 @@ async function main() {
         ...(previous?.length ? { previous } : {}),
       },
     });
-    if (r.ok && r.hint) return { ok: true, hint: r.hint };
+    if (r.ok && r.hint) {
+      // A mistake worth revising: keep a note of it, on this device only.
+      if (p && pageType === 'coding' && status?.notes !== false)
+        recordHint(
+          problemInfo(p, document.title, language),
+          noteEntry(r.hint, level, { code, runResult }, Date.now()),
+        );
+      return { ok: true, hint: r.hint };
+    }
     return { ok: false, error: r.ok ? 'bad_response' : r.error };
   }
 

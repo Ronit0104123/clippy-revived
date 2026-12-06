@@ -36,6 +36,8 @@ export const PrefsSchema = z.object({
   allowCode: z.boolean().catch(false),
   /** Where the toolbar icon opens Clippy. */
   display: z.enum(['popup', 'side']).catch('popup'),
+  /** Keep a revision note of every AI hint on a LeetCode problem, on this device only. */
+  notes: z.boolean().catch(true),
 });
 export type Prefs = z.infer<typeof PrefsSchema>;
 
@@ -59,6 +61,7 @@ export function statusFor(p: Prefs, host: string | undefined, now: number): Stat
     showTimer: p.showTimer,
     allowCode: p.allowCode,
     display: p.display,
+    notes: p.notes,
     blockedHosts: [...p.suppressedHosts],
     autoHints: host !== undefined && p.autoHosts.includes(host),
     autoHosts: [...p.autoHosts],

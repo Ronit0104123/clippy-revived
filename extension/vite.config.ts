@@ -22,7 +22,12 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [crx({ manifest })],
     // Preloading would add <link> tags to the page Clippy runs on.
-    build: { sourcemap: false, modulePreload: false },
+    // The notes page isn't named in the manifest, so it is listed here to be built too.
+    build: {
+      sourcemap: false,
+      modulePreload: false,
+      rollupOptions: { input: { notes: 'src/notes/index.html' } },
+    },
     test: { environment: 'node', include: ['src/**/*.test.ts', 'tests/**/*.test.ts'] },
   };
 });

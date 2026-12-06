@@ -71,6 +71,9 @@ function fake(overrides: Partial<PopupApi> = {}) {
         case 'setDisplay':
           prefs = { ...prefs, display: m.display };
           break;
+        case 'setNotes':
+          prefs = { ...prefs, notes: m.on };
+          break;
         case 'getLastSent':
           return { ok: true, lastSent: sent };
         case 'clearData':
@@ -1058,5 +1061,29 @@ describe('popup: settings match the site', () => {
     expect(q('#practice-interview') !== null).toBe(shown);
     expect(q('#allow-code') !== null).toBe(shown);
     expect(q('#sens-1')).not.toBeNull();
+  });
+});
+
+describe('popup: mistake notes', () => {
+  it('settings has a switch for notes, on by default, that sends setNotes', async () => {
+    const { api, calls } = fake();
+    await mountPopup(root, api).init();
+    openSettings();
+    const sw = q<HTMLInputElement>('#notes-toggle')!;
+    expect(sw.checked).toBe(true);
+    expect(root.textContent).toContain('kept on this computer only');
+    sw.click();
+    await flush();
+    expect(calls).toContainEqual({ type: 'setNotes', on: false });
+    expect(q<HTMLInputElement>('#notes-toggle')!.checked).toBe(false);
+  });
+
+  it('"Open notes" opens the notes page', async () => {
+    const openNotes = vi.fn();
+    const { api } = fake({ openNotes });
+    await mountPopup(root, api).init();
+    openSettings();
+    press('notes');
+    expect(openNotes).toHaveBeenCalledTimes(1);
   });
 });

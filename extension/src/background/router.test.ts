@@ -587,3 +587,18 @@ describe('the display setting', () => {
     expect(box.prefs).toMatchObject({ allowCode: true, display: 'side' });
   });
 });
+
+describe('the notes setting', () => {
+  it('only the popup or the notes page can turn notes off, and it is saved', async () => {
+    const { d, box } = deps();
+    const msg = { type: 'setNotes', on: false } as const;
+    expect(await handleMessage(msg, content, d)).toEqual({
+      ok: false,
+      error: 'sender not allowed',
+    });
+    expect(box.prefs.notes).toBe(true);
+    const r = await handleMessage(msg, popup, d);
+    expect(r.ok && r.status?.notes).toBe(false);
+    expect(box.prefs.notes).toBe(false);
+  });
+});

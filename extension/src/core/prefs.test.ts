@@ -26,6 +26,7 @@ describe('parsePrefs', () => {
       autoHosts: [],
       allowCode: false,
       display: 'popup',
+      notes: true,
     });
   });
 
@@ -64,6 +65,18 @@ describe('parsePrefs', () => {
     it('shows up in the status the popup and page get', () => {
       expect(statusFor(DEFAULT_PREFS, host, 0).allowCode).toBe(false);
       expect(statusFor({ ...DEFAULT_PREFS, allowCode: true }, host, 0).allowCode).toBe(true);
+    });
+  });
+
+  describe('notes', () => {
+    it('are kept by default, also for prefs stored before the setting existed', () => {
+      expect(parsePrefs({ enabled: true }).notes).toBe(true);
+    });
+
+    it('can be turned off, and a corrupt value falls back to on', () => {
+      expect(parsePrefs({ notes: false }).notes).toBe(false);
+      expect(parsePrefs({ notes: 'no' }).notes).toBe(true);
+      expect(statusFor({ ...DEFAULT_PREFS, notes: false }, host, 0).notes).toBe(false);
     });
   });
 

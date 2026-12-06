@@ -164,6 +164,7 @@ export const MessageSchema = z.discriminatedUnion('type', [
   // Code mode: replies may include full code. Popup only: a page can never turn it on.
   z.strictObject({ type: z.literal('setAllowCode'), allowed: z.boolean() }),
   z.strictObject({ type: z.literal('setDisplay'), display: DisplaySchema }),
+  z.strictObject({ type: z.literal('setNotes'), on: z.boolean() }),
   // popup names the host; content may only change its own tab's host
   z.strictObject({ type: z.literal('setAutoHints'), host: host.optional(), allowed: z.boolean() }),
   z.strictObject({ type: z.literal('resetLearning') }),
@@ -205,6 +206,8 @@ export const StatusSchema = z.strictObject({
   /** Code mode is on: replies may include full code. */
   allowCode: z.boolean(),
   display: DisplaySchema,
+  /** Mistake notes are kept (on this device only). */
+  notes: z.boolean(),
   blockedHosts: z.array(host).max(500),
   /** Hints show up on their own on this host (user opted in once). */
   autoHints: z.boolean(),
@@ -241,6 +244,7 @@ export const ALLOWED_SENDERS: Record<MessageType, ReadonlyArray<'popup' | 'conte
   setShowTimer: ['popup'],
   setAllowCode: ['popup'],
   setDisplay: ['popup'],
+  setNotes: ['popup'],
   setAutoHints: ['popup', 'content'],
   resetLearning: ['popup'],
   getLastSent: ['popup'],

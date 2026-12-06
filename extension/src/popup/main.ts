@@ -80,6 +80,9 @@ const api: PopupApi = {
     }
   },
   reloadTab: (tabId) => chrome.tabs.reload(tabId),
+  openNotes() {
+    void chrome.tabs.create({ url: chrome.runtime.getURL('src/notes/index.html') });
+  },
   // Clicking the toolbar button lets the popup add Clippy to this one tab (activeTab), so a
   // tab that was open before Clippy was installed or updated works without a reload.
   async startTab(tabId) {

@@ -1,5 +1,7 @@
 import { isSnoozed, parsePrefs, type Prefs } from '../core/prefs';
 import { type LastSent, LastSentSchema } from '../shared/messages';
+import { syncFolder } from '../shared/notes-folder';
+import { isNoteKey, loadNotes } from '../shared/notes-store';
 import { checkProxy, sendChatToProxy, sendToProxy } from './proxy';
 import { handleMessage, type RouterDeps, type SenderInfo } from './router';
 
@@ -116,4 +118,7 @@ chrome.runtime.onInstalled.addListener(start);
 chrome.runtime.onStartup.addListener(start);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && PREFS_KEY in changes) void applyDisplay();
+  // A mistake note changed: copy it into the user's notes folder, if they connected one and
+  // Chrome still allows it. Otherwise the notes page catches up the next time it opens.
+  if (area === 'local' && Object.keys(changes).some(isNoteKey)) void syncFolder(() => loadNotes());
 });
