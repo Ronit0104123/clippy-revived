@@ -1,4 +1,4 @@
-# Steering — Security rules (always apply)
+# Security rules (always apply)
 
 These rules are non-negotiable for every change in this repo.
 
@@ -95,4 +95,4 @@ These rules are non-negotiable for every change in this repo.
   `GEMINI_MODEL`, and `OPENAI_API_KEY` as the fallback) or a local `.env`/`.dev.vars`
   (gitignored). The key goes in the
   `x-goog-api-key` header, never in a URL, body or log. Never in source, commits, or logs.
-- `.kiro/` is always committed; `.env` never is.
+- `.env` and `.dev.vars` are never committed.

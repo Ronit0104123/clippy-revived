@@ -1,4 +1,4 @@
-// Signal shapes per .kiro/specs/design.md. Produced by the content-script collectors
+// Signal shapes per docs/ARCHITECTURE.md. Produced by the content-script collectors
 // (Task 4), consumed by the pure detector. No chrome.* anywhere in src/core.
 
 /**

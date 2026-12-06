@@ -10,7 +10,7 @@ export default tseslint.config(
   prettier,
   {
     rules: {
-      // Security baseline for this repo (see .kiro/steering/security.md)
+      // Security baseline for this repo (see docs/SECURITY.md)
       'no-eval': 'error',
       'no-implied-eval': 'error',
     },

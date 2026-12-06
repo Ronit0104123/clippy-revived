@@ -10,11 +10,7 @@ the part of the video you keep rewinding. On LeetCode it reads your code line by
 traces it against the failing test, and points at the line to look at, without giving the fix away. If your code looks
 right, it says so instead of inventing a bug. No screenshots and nothing to copy and paste.
 You can ask for a stronger hint in two steps: nudge, then approach, then walkthrough.
-It never sends anything from a site until you turn it on there once. Built for the Kiroween hackathon, Resurrection
-category (bringing a dead technology back as an AI helper).
-
-Built with [Kiro](https://kiro.dev) — specs, steering, and agent hooks live in
-[`.kiro/`](.kiro/) and are part of the repo on purpose.
+It never sends anything from a site until you turn it on there once.
 
 ## How it works
 
@@ -69,15 +65,6 @@ Clippy knows every language LeetCode offers. Hints work in all of them.
 | Random typing only                 | Ruby, Erlang, Bash                                                            |
 
 Syntax checks need a reliable grammar, so the other languages don't have them yet.
-
-## Kiro features used
-
-| Feature     | How                                                                         |
-| ----------- | --------------------------------------------------------------------------- |
-| Specs       | `.kiro/specs/` — requirements, design, and task-by-task execution plan      |
-| Steering    | `.kiro/steering/` — security and code-style rules enforced across all edits |
-| Agent hooks | `.kiro/hooks/` — lint + test run on save in `extension/`                    |
-| MCP         | Not needed for this project (no external data sources required)             |
 
 ## Quick start
 

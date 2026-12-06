@@ -10,7 +10,7 @@ const ICONS = {
 };
 
 // Permissions are deliberately minimal — see README "Permissions justification"
-// and .kiro/steering/security.md before changing anything here.
+// and docs/SECURITY.md before changing anything here.
 
 // The store item's public key (Developer Dashboard → Package → View public key). Set it only for
 // the zip people load unpacked: it gives that copy the store ID, which the proxy allows. The store

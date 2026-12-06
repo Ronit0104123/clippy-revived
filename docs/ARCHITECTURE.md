@@ -220,4 +220,4 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
 - **Chat is for LeetCode.** `ChatRequestSchema` accepts `pageType: 'coding'` only, and the
   popup offers the button on coding pages only.
 
-More detail: `.kiro/specs/design.md` (design), `.kiro/steering/` (rules).
+Security rules every change must follow: [SECURITY.md](SECURITY.md).

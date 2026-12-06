@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 // Single source of truth for every message crossing popup ⇄ background ⇄ content.
-// Names follow .kiro/specs/design.md. All objects are strict: unknown keys are rejected.
+// Names follow docs/ARCHITECTURE.md. All objects are strict: unknown keys are rejected.
 
 export const MAX_CONTEXT_CHARS = 4000;
 /** The user's code, line-numbered, sent in its own field. Keep equal to proxy/src/schema.ts. */

@@ -2,7 +2,7 @@
   "name": "clippy-revived",
   "private": true,
   "version": "0.1.0",
-  "description": "Clippy, revived: a consent-first AI helper Chrome extension (Kiroween hackathon, Resurrection category)",
+  "description": "Clippy, revived: a consent-first AI helper Chrome extension for LeetCode practice",
   "license": "MIT",
   "workspaces": [
     "extension",

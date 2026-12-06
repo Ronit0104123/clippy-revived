@@ -1,5 +1,5 @@
 // Tiny DOM builder shared by the popup and the on-page card.
-// Text goes in via textContent only — never innerHTML (see .kiro/steering/security.md).
+// Text goes in via textContent only — never innerHTML (see docs/SECURITY.md).
 
 type Props = {
   class?: string;
