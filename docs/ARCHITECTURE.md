@@ -39,6 +39,7 @@ extension/src/
   content/     Runs in the page: collects signals, owns the helper card.
   background/  The gatekeeper: validates every message, stores settings, calls the proxy.
   popup/       Toolbar popup UI.
+  notes/       Mistake notes page (opened from Settings): review list, every note, the notes folder.
   shared/      Things two or more pieces need: message schemas, send(), site list.
   ui/          Shared look: design tokens, icons, mascot, DOM helper, "what is sent" view.
 proxy/src/     The Worker: request validation, caller check, limits, prompt, router, Gemini and OpenAI adapters.
@@ -221,3 +222,19 @@ mostly UI building), `ui/*`, `content/hud.ts`, `popup/styles.ts`, test files.
   popup offers the button on coding pages only.
 
 Security rules every change must follow: [SECURITY.md](SECURITY.md).
+
+### 4. Mistake notes (on this device only)
+
+1. When a hint arrives on a LeetCode problem and `prefs.notes` is on, `content/index.ts` calls
+   `recordHint()` (`content/notes.ts`). The note is built by `core/notes.ts` (pure: the problem,
+   the hint, the line and its text from the code that was sent, the failing test) and saved in
+   `chrome.storage.local` under `note:<slug>` by `shared/notes-store.ts`. When LeetCode later
+   says Accepted, `recordSolved()` marks it solved. Notes never go through the background router
+   and are never sent.
+2. **Folder (optional).** The notes page (`notes/`, a tab, because Chrome closes the popup when a
+   picker opens) lets the user pick a folder with `showDirectoryPicker`. The handle is kept in
+   IndexedDB (`shared/notes-folder.ts`). Whenever a `note:` key changes, the background calls
+   `syncFolder()`, which writes `Clippy/Mistakes.md` and `Clippy/problems/<slug>.md` if Chrome
+   still grants access; the notes page catches up on open and asks again with **Allow** after a
+   restart. Markdown text from the model is escaped (no HTML), code sits in fences longer than
+   any backtick run inside it, and links are built from the slug only.

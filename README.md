@@ -52,6 +52,13 @@ It never sends anything from a site until you turn it on there once.
    It never writes real code unless code mode is on, and then only when you ask for it. With
    code mode off it teaches with hints, questions and worked examples; only after you have sent 5
    messages and are still stuck may it describe the approach as pseudocode (plain steps, never code). The conversation lives in the page's memory and is dropped when you close the card.
+10. **Mistake notes (on by default, on this computer only).** Every AI hint on a LeetCode problem
+    becomes a revision note: the problem, the line the hint pointed at, the hint, and the failing
+    test. When LeetCode later says **Accepted**, the note says solved. _Settings → Open notes_
+    lists them, with what is due for review (1, 3, 7, then every 21 days). Pick a folder once,
+    like your Obsidian vault, and Clippy also keeps Markdown files there:
+    `Clippy/Mistakes.md` plus one file per problem in `Clippy/problems/`. Chrome lets it write
+    to that folder only, and may ask you to allow it again after a restart. Notes are never sent.
 
 ## Languages
 
@@ -113,6 +120,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces connect and 
 | `extension/src/content`    | Signal collectors, on-page helper card, debug overlay                       |
 | `extension/src/background` | Validated message router, proxy client, per-site opt-in                     |
 | `extension/src/popup`      | Popup UI (one home screen; settings behind the gear)                        |
+| `extension/src/notes`      | Mistake notes page: review list, every note, the notes folder               |
 | `proxy/`                   | Cloudflare Worker: `/hint` and `/chat`, validation, limits, prompts, Gemini |
 
 ## Permissions justification
@@ -159,7 +167,9 @@ is disabled in the manifest.
 - **Code mode:** off unless you turn it on. When on, a level 3 hint or a chat reply can contain code. Your
   code is redacted exactly as before; the only change is what the model may write back, and
   the proxy drops any code it returns while the mode is off.
-- **Control:** global on/off, snooze 30 min, per-site "don't ask again", and code mode.
+- **Mistake notes** stay on this computer: in Chrome's storage for the extension, and in the
+  folder you picked, if you picked one. They are never sent. Turn them off in Settings.
+- **Control:** global on/off, snooze 30 min, per-site "don't ask again", code mode, and notes.
 
 ## Libraries used (all open source)
 

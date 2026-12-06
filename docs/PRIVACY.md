@@ -1,6 +1,6 @@
 # Privacy policy: Clippy, Revived
 
-Last updated: 4 December 2026
+Last updated: 6 December 2026
 
 Clippy, Revived is a Chrome extension that notices when you are stuck on a LeetCode problem or a
 YouTube video and offers a hint. This page explains what it reads, what it sends and where.
@@ -12,6 +12,12 @@ video. It uses these only to decide when to offer help. They are never sent anyw
 
 Your settings, such as on/off, snooze, the sites you allowed and your time per problem, are kept
 in Chrome's local storage on your device.
+
+Mistake notes: when Clippy gives you a hint on a LeetCode problem, it keeps a note of it (the
+problem, the hint, the line it pointed at and the failing test) in Chrome's local storage. If you
+pick a folder on the notes page, Clippy also writes the notes there as Markdown files. Chrome lets
+it write to that one folder only. Notes are never sent anywhere. You can turn notes off, or delete
+them, at any time.
 
 ## What is sent, and when
 
